@@ -6,13 +6,16 @@
 // one minute longer, then back. If the screensaver still has not started a
 // minute later, it starts it directly. It leaves the screen alone while sound is
 // playing or a full-screen window is in front, so videos are not interrupted.
+//
+// It is off until turned on from the tray menu, and the choice is kept in
+// HKCU\Software\edge-bleed.
 package main
 
 import (
-	"flag"
 	"math"
 	"os/exec"
 	"runtime"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -27,8 +30,11 @@ var (
 	ssGetTickCount          = kernel32.NewProc("GetTickCount")
 	ssCoInitializeEx        = ole32.NewProc("CoInitializeEx")
 	ssCoCreateInstance      = ole32.NewProc("CoCreateInstance")
+	ssRegCreateKeyExW       = advapi32.NewProc("RegCreateKeyExW")
+	ssRegSetValueExW        = advapi32.NewProc("RegSetValueExW")
 
-	optNoScreensaverFix = flag.Bool("no-screensaver-fix", false, "do not watch for the screensaver failing to start")
+	// screensaverFixOn is set from the tray menu and read by the watchdog.
+	screensaverFixOn atomic.Bool
 )
 
 const (
@@ -39,12 +45,16 @@ const (
 	spifUpdateIniFile        = 0x01
 	spifSendChange           = 0x02
 
+	ssSettingsKey = `Software\edge-bleed`
+	ssValueName   = "ScreensaverFix"
+
 	ssCheckEvery = 30 * time.Second
 	ssGrace      = 30 * time.Second // past the timeout before stepping in
 	ssDirectWait = time.Minute      // after re-applying, before starting it directly
 )
 
 func init() {
+	screensaverFixOn.Store(ssLoadSetting())
 	go screensaverWatchdog()
 }
 
@@ -52,14 +62,17 @@ func screensaverWatchdog() {
 	runtime.LockOSThread()
 	ssCoInitializeEx.Call(0, 0) // COINIT_MULTITHREADED, for the audio check
 	time.Sleep(ssCheckEvery)    // flags are parsed by now
-	if *optNoScreensaverFix || *optDry || *optFor > 0 {
+	if *optDry || *optFor > 0 {
 		return
 	}
-	logf("screensaver watchdog on")
 
 	var reappliedAt time.Time
 	var handledInput uint32 // last-input tick of the idle spell already handled
 	for ; ; time.Sleep(ssCheckEvery) {
+		if !screensaverFixOn.Load() {
+			reappliedAt = time.Time{}
+			continue
+		}
 		active, timeout := ssSettings()
 		if !active || timeout <= 0 || ssRunning() {
 			reappliedAt = time.Time{}
@@ -93,6 +106,45 @@ func screensaverWatchdog() {
 			reappliedAt = time.Time{}
 		}
 	}
+}
+
+// setScreensaverFix turns the watchdog on or off and remembers the choice.
+func setScreensaverFix(on bool) {
+	screensaverFixOn.Store(on)
+	var key syscall.Handle
+	path := utf16(ssSettingsKey)
+	var disposition uint32
+	if r, _, _ := ssRegCreateKeyExW.Call(uintptr(syscall.HKEY_CURRENT_USER), uintptr(unsafe.Pointer(&path[0])), 0, 0, 0,
+		syscall.KEY_SET_VALUE, 0, uintptr(unsafe.Pointer(&key)), uintptr(unsafe.Pointer(&disposition))); r == 0 {
+		name := utf16(ssValueName)
+		v := uint32(0)
+		if on {
+			v = 1
+		}
+		ssRegSetValueExW.Call(uintptr(key), uintptr(unsafe.Pointer(&name[0])), 0, syscall.REG_DWORD, uintptr(unsafe.Pointer(&v)), 4)
+		syscall.RegCloseKey(key)
+	}
+	if on {
+		logf("screensaver fix on")
+	} else {
+		logf("screensaver fix off")
+	}
+}
+
+func ssLoadSetting() bool {
+	var key syscall.Handle
+	path := utf16(ssSettingsKey)
+	if syscall.RegOpenKeyEx(syscall.HKEY_CURRENT_USER, &path[0], 0, syscall.KEY_QUERY_VALUE, &key) != nil {
+		return false
+	}
+	defer syscall.RegCloseKey(key)
+	name := utf16(ssValueName)
+	var v, typ uint32
+	size := uint32(4)
+	if syscall.RegQueryValueEx(key, &name[0], nil, &typ, (*byte)(unsafe.Pointer(&v)), &size) != nil || typ != syscall.REG_DWORD {
+		return false
+	}
+	return v != 0
 }
 
 func ssSettings() (active bool, timeoutSeconds int32) {

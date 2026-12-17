@@ -67,10 +67,11 @@ const (
 	keySetValue   = 0x0002
 	regSz         = 1
 
-	cmdPause   = 1
-	cmdStartup = 2
-	cmdQuit    = 3
-	cmdZoneMax = 4
+	cmdPause       = 1
+	cmdStartup     = 2
+	cmdQuit        = 3
+	cmdZoneMax     = 4
+	cmdScreensaver = 5
 
 	runKey   = `Software\Microsoft\Windows\CurrentVersion\Run`
 	runValue = "edge-bleed"
@@ -226,6 +227,11 @@ func showMenu() {
 		zoneMaxFlags |= mfChecked
 	}
 	appendMenu(m, zoneMaxFlags, cmdZoneMax, "Maximize to zone")
+	ssFlags := uintptr(mfString)
+	if screensaverFixOn.Load() {
+		ssFlags |= mfChecked
+	}
+	appendMenu(m, ssFlags, cmdScreensaver, "Fix screensaver")
 	startFlags := uintptr(mfString)
 	if startupEnabled() {
 		startFlags |= mfChecked
@@ -248,6 +254,8 @@ func showMenu() {
 		setStartup(!startupEnabled())
 	case cmdZoneMax:
 		setZoneMax(!zoneMaxOn.Load())
+	case cmdScreensaver:
+		setScreensaverFix(!screensaverFixOn.Load())
 	case cmdQuit:
 		pPostQuitMessage.Call(0)
 	}
