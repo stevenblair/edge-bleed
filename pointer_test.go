@@ -7,11 +7,13 @@ import (
 	"runtime"
 	"syscall"
 	"testing"
+	"time"
 	"unsafe"
 )
 
 type fakeBar struct {
 	resizeBorder, captionBottom, buttonsBottom int32
+	maxButton                                  bool // report a maximize button left of the close button
 }
 
 // fakeTitleBar shapes the test windows' answers to WM_NCHITTEST, and
@@ -30,10 +32,13 @@ func fakeWndProc(hwnd, message, wParam, lParam uintptr) uintptr {
 		if !ok {
 			f = fakeTitleBar
 		}
+		w := r.Right - r.Left
 		switch {
-		case y < f.resizeBorder:
+		case y < f.resizeBorder && !callBool(pIsZoomed, hwnd):
 			return htTop
-		case x > r.Right-r.Left-50 && y < f.buttonsBottom:
+		case f.maxButton && x > w-100 && x <= w-50 && y < f.buttonsBottom:
+			return htMaxButton
+		case x > w-50 && y < f.buttonsBottom:
 			return htClose
 		case y < f.captionBottom:
 			return 2 // HTCAPTION
@@ -232,9 +237,9 @@ func TestStackedWindows(t *testing.T) {
 		process(h)
 		return h
 	}
-	back := newWindow(fakeBar{8, 8, 40})
+	back := newWindow(fakeBar{resizeBorder: 8, captionBottom: 8, buttonsBottom: 40})
 	defer pDestroyWindow.Call(back)
-	front := newWindow(fakeBar{5, 5, 40}) // created later, so in front
+	front := newWindow(fakeBar{resizeBorder: 5, captionBottom: 5, buttonsBottom: 40}) // created later, so in front
 	defer pDestroyWindow.Call(front)
 
 	top := monitorOf(front).RcMonitor.Top
@@ -313,6 +318,180 @@ func TestBorderSkip(t *testing.T) {
 		}
 		if ok && c.wantX < 800 && y != top+5 {
 			t.Errorf("%s: y = %d, want the stop row 5", c.name, y-top)
+		}
+	}
+}
+
+// TestZoneMaximize clicks the maximize button of a zoned test window through
+// the hook, and checks it is maximized within its zone with the overhang
+// clipped, that restoring it takes the region off, and that after minimize
+// and restore it goes back into its zone. It moves the pointer and clicks.
+func TestZoneMaximize(t *testing.T) {
+	if os.Getenv("EB_LIVE") == "" {
+		t.Skip("clicks a test window; set EB_LIVE=1 to run")
+	}
+	runtime.LockOSThread()
+	pSetProcessDpiAwarenessContext.Call(dpiAwarenessPerMonitorV2)
+	*optAny = true
+	*optZoneMax = true
+	zoneMaxOn.Store(true)
+	mainThread, _, _ = pGetCurrentThreadId.Call()
+	defer clearStops()
+
+	inst, _, _ := pGetModuleHandleW.Call(0)
+	class := utf16("edge-bleed-zonemax-test")
+	wc := wndClassEx{CbSize: uint32(unsafe.Sizeof(wndClassEx{})), WndProc: syscall.NewCallback(fakeWndProc), Instance: inst, ClassName: &class[0]}
+	pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
+	const zl, zt, zw, zh = 300, 0, 600, 400
+	h, _, _ := pCreateWindowExW.Call(0x00000008|0x00000080|0x08000000, uintptr(unsafe.Pointer(&class[0])), 0,
+		0x80000000|0x10000000, zl, zt, zw, zh, 0, 0, inst, 0)
+	if h == 0 {
+		t.Fatal("CreateWindowEx failed")
+	}
+	defer pDestroyWindow.Call(h)
+	defer releaseZoneMaxed()
+	fakeBars[h] = fakeBar{resizeBorder: 8, captionBottom: 8, buttonsBottom: 32, maxButton: true}
+	process(h)
+	b, ok := buttons[h]
+	if !ok {
+		t.Fatal("no maximize button found")
+	}
+	// The test window reports its button at x w-99..w-50 inclusive, below
+	// its 8px resize border.
+	if b.Left != zl+zw-99 || b.Right != zl+zw-49 || b.Top != zt+8 || b.Bottom != zt+32 {
+		t.Errorf("maximize button at x %d..%d, y %d..%d; want x %d..%d, y %d..%d", b.Left, b.Right, b.Top, b.Bottom, zl+zw-99, zl+zw-49, zt+8, zt+32)
+	}
+	if err := installMouseHook(); err != nil {
+		t.Fatal(err)
+	}
+	defer removeMouseHook()
+
+	pGetCursorPos := user32.NewProc("GetCursorPos")
+	pSendInput := user32.NewProc("SendInput")
+	pGetSystemMetrics := user32.NewProc("GetSystemMetrics")
+	pPeekMessageW := user32.NewProc("PeekMessageW")
+	var saved struct{ X, Y int32 }
+	pGetCursorPos.Call(uintptr(unsafe.Pointer(&saved)))
+	defer pSetCursorPos.Call(uintptr(saved.X), uintptr(saved.Y))
+	metric := func(i uintptr) int64 { v, _, _ := pGetSystemMetrics.Call(i); return int64(int32(v)) }
+	vx, vy, vw, vh := metric(76), metric(77), metric(78), metric(79)
+	type mouseInput struct {
+		Dx, Dy            int32
+		Data, Flags, Time uint32
+		Extra             uintptr
+	}
+	type input struct {
+		Type uint32
+		Mi   mouseInput
+	}
+	send := func(x, y int64, flags uint32) {
+		in := input{Mi: mouseInput{Dx: int32((x - vx) * 65535 / (vw - 1)), Dy: int32((y - vy) * 65535 / (vh - 1)), Flags: flags | 0x0001 | 0x8000 | 0x4000}}
+		pSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
+	}
+	// Pump this thread's messages, so the hook's request reaches zoneMaximize.
+	pump := func() {
+		var m msg
+		for i := 0; i < 50; i++ {
+			for {
+				r, _, _ := pPeekMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0, 1) // PM_REMOVE
+				if r == 0 {
+					break
+				}
+				if m.Hwnd == 0 && m.Message == wmZoneMaximize {
+					zoneMaximize(m.WParam)
+					continue
+				}
+				pTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
+				pDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	cx, cy := int64(b.Left+b.Right)/2, int64(b.Top+b.Bottom)/2
+	send(cx, cy, 0x0002) // move and press
+	send(cx, cy, 0x0004) // release
+	pump()
+	// The zone's top is on the screen edge, so it hangs past the top only.
+	_, oy := overhang(dpiOf(h))
+	want := rect{zl, zt - oy, zl + zw, zt + zh}
+	if !callBool(pIsZoomed, h) || windowRect(h) != want {
+		t.Fatalf("after the click: zoomed %v, rect %+v; want zoomed, %+v", callBool(pIsZoomed, h), windowRect(h), want)
+	}
+
+	// Restore, as the restore button does: back to the zone, region off.
+	pShowWindow := user32.NewProc("ShowWindow")
+	pSendMessageW := user32.NewProc("SendMessageW")
+	pSendMessageW.Call(h, 0x0112, 0xF120, 0) // WM_SYSCOMMAND, SC_RESTORE
+	process(h)
+	if callBool(pIsZoomed, h) || windowRect(h) != (rect{zl, zt, zl + zw, zt + zh}) {
+		t.Errorf("after restore: zoomed %v, rect %+v; want restored to the zone", callBool(pIsZoomed, h), windowRect(h))
+	}
+
+	// Zone-maximize again, then minimize and restore.
+	process(h)
+	zoneMaximize(h)
+	pShowWindow.Call(h, 7) // SW_SHOWMINNOACTIVE
+	process(h)
+	pShowWindow.Call(h, 4) // SW_SHOWNOACTIVATE
+	process(h)
+	if !callBool(pIsZoomed, h) || windowRect(h) != want {
+		t.Errorf("after minimize and restore: zoomed %v, rect %+v; want zoomed, back in the zone at %+v", callBool(pIsZoomed, h), windowRect(h), want)
+	}
+}
+
+// TestUnmaximizeInPlace checks that a zone-maximized window un-maximized
+// without being moved goes back to its zone size.
+func TestUnmaximizeInPlace(t *testing.T) {
+	if os.Getenv("EB_LIVE") == "" {
+		t.Skip("shows a test window; set EB_LIVE=1 to run")
+	}
+	runtime.LockOSThread()
+	pSetProcessDpiAwarenessContext.Call(dpiAwarenessPerMonitorV2)
+	*optAny = true
+	inst, _, _ := pGetModuleHandleW.Call(0)
+	class := utf16("edge-bleed-unmax-test")
+	wc := wndClassEx{CbSize: uint32(unsafe.Sizeof(wndClassEx{})), WndProc: syscall.NewCallback(fakeWndProc), Instance: inst, ClassName: &class[0]}
+	pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
+	h, _, _ := pCreateWindowExW.Call(0x00000008|0x00000080|0x08000000, uintptr(unsafe.Pointer(&class[0])), 0,
+		0x80000000|0x10000000, 300, 0, 600, 400, 0, 0, inst, 0)
+	if h == 0 {
+		t.Fatal("CreateWindowEx failed")
+	}
+	defer pDestroyWindow.Call(h)
+	defer releaseZoneMaxed()
+	zoneMaximize(h)
+	// Clear the maximized style bit without moving it.
+	style, _, _ := pGetWindowLongW.Call(h, gwlStyle)
+	pSetWindowLongW.Call(h, gwlStyle, style&^wsMaximize)
+	process(h)
+	if got := windowRect(h); got != (rect{300, 0, 900, 400}) {
+		t.Errorf("after un-maximizing in place: rect %+v, want back to the zone at 300,0,900,400", got)
+	}
+}
+
+// TestZonePlacement checks which sides of a zone a zone-maximized window
+// hangs past: only those on the edge of the work area, with FancyZones' few
+// pixels of slack. Needs no windows.
+func TestZonePlacement(t *testing.T) {
+	mi := monitorInfo{RcMonitor: rect{0, 0, 5120, 1440}, RcWork: rect{0, 0, 5120, 1392}}
+	const o = 8
+	cases := []struct {
+		name string
+		zone rect
+		want rect
+	}{
+		{"inner zone at the top", rect{1095, 0, 3835, 1392}, rect{1095, -o, 3835, 1392 + o}},
+		{"left zone", rect{0, 0, 1095, 1392}, rect{-o, -o, 1095, 1392 + o}},
+		{"right zone", rect{3835, 0, 5120, 1392}, rect{3835, -o, 5120 + o, 1392 + o}},
+		{"top half of a column", rect{1095, 0, 3835, 700}, rect{1095, -o, 3835, 700}},
+		{"bottom half of a column", rect{1095, 700, 3835, 1392}, rect{1095, 700, 3835, 1392 + o}},
+		{"zone 3px past the edges", rect{-3, -3, 1098, 1395}, rect{-3 - o, -3 - o, 1098, 1395 + o}},
+		{"zone 5px in from the edges", rect{5, 5, 1095, 1387}, rect{5, 5, 1095, 1387}},
+	}
+	for _, c := range cases {
+		if got := zonePlacement(c.zone, mi, o, o); got != c.want {
+			t.Errorf("%s: placement %+v, want %+v", c.name, got, c.want)
 		}
 	}
 }

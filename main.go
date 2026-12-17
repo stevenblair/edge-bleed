@@ -141,6 +141,7 @@ var (
 	optAny     = flag.Bool("any", false, "act on windows FancyZones has not zoned too (testing)")
 	optVerbose = flag.Bool("v", false, "report why each window is skipped")
 	optFor     = flag.Duration("for", 0, "quit after this long (testing), 0 runs until quit from the tray")
+	optZoneMax = flag.Bool("zonemax", false, "the maximize button of a zoned window maximizes it within its zone")
 
 	apps    = map[string]bool{}
 	stops   = map[uintptr]stop{}
@@ -190,7 +191,8 @@ func main() {
 	// Window messages and win-event callbacks all run on this one thread.
 	runtime.LockOSThread()
 	pSetProcessDpiAwarenessContext.Call(dpiAwarenessPerMonitorV2)
-	mainThread, _, _ := pGetCurrentThreadId.Call()
+	mainThread, _, _ = pGetCurrentThreadId.Call()
+	zoneMaxOn.Store(*optZoneMax)
 
 	done := make(chan struct{})
 	ctrl := syscall.NewCallback(func(ctrlType uintptr) uintptr {
@@ -251,6 +253,10 @@ func main() {
 		if int32(r) <= 0 {
 			break
 		}
+		if m.Hwnd == 0 && m.Message == wmZoneMaximize {
+			zoneMaximize(m.WParam)
+			continue
+		}
 		pTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
 		pDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
 	}
@@ -259,6 +265,7 @@ func main() {
 		pUnhookWinEvent.Call(h)
 	}
 	removeMouseHook()
+	releaseZoneMaxed()
 	removeTray()
 	close(done)
 }
@@ -282,7 +289,12 @@ func onWinEvent(_, event, hwnd, idObject, idChild, _, _ uintptr) uintptr {
 		delete(moving, hwnd)
 		queue(hwnd, *optDelay)
 	case eventObjectShow, eventObjectHide, eventObjectLocationChange:
-		if isTopLevel(hwnd) {
+		if _, zm := zoneMaxed[hwnd]; zm {
+			// At once: a restored window must lose its region before it
+			// shows clipped, and one sent back to the whole monitor
+			// should return to its zone as soon as possible.
+			process(hwnd)
+		} else if isTopLevel(hwnd) {
 			queue(hwnd, *optDelay)
 		}
 	}
@@ -313,22 +325,44 @@ func onTimer(_, _, _, _ uintptr) uintptr {
 }
 
 func process(h uintptr) {
+	if checkZoneMaxed(h) {
+		return
+	}
 	if !isWindow(h) {
 		setStop(h, nil, "window closed")
+		setButton(h, nil)
 		delete(moving, h)
 		return
 	}
 	if moving[h] || paused {
 		setStop(h, nil, "being dragged or paused")
+		if _, had := buttons[h]; had {
+			verbosef("%#x: maximize button dropped, being dragged or paused", h)
+		}
+		setButton(h, nil)
 		return
 	}
 	name, ok := eligible(h)
 	if !ok {
 		setStop(h, nil, "hidden, minimized, maximized, or not zoned")
+		if _, had := buttons[h]; had {
+			verbosef("%#x: maximize button dropped, %s", h, "hidden, minimized, maximized, or not zoned")
+		}
+		setButton(h, nil)
 		return
 	}
 	wr := windowRect(h)
 	frame := frameRect(h, wr)
+	if *optZoneMax && !*optDry {
+		if b, found := measureMaxButton(h, frame); found {
+			setButton(h, &b)
+		} else {
+			if _, had := buttons[h]; had {
+				verbosef("%#x: maximize button dropped, not found when measured", h)
+			}
+			setButton(h, nil)
+		}
+	}
 	mi := monitorOf(h)
 	if mi.RcWork.Top != mi.RcMonitor.Top {
 		verbosef("%s %#x skipped, the taskbar or an app bar is at the top of its monitor", name, h)

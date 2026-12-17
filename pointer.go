@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"runtime"
 	"sync/atomic"
 	"syscall"
@@ -23,6 +24,7 @@ var (
 const (
 	whMouseLL          = 14
 	wmMouseMove        = 0x0200
+	wmLButtonDown      = 0x0201
 	gwHwndNext         = 2
 	gwlExStyle         = ^uintptr(19) // GWL_EXSTYLE (-20)
 	wsExTransparent    = 0x00000020
@@ -42,8 +44,15 @@ type mouseHookStruct struct {
 // whole whenever one changes, so the hook thread never shares a map with the
 // thread that measures windows.
 type hookStops struct {
-	stops  []hookStop
-	bottom int32 // the lowest stop row, so almost every move needs one comparison
+	stops   []hookStop
+	bottom  int32 // the lowest stop row, so almost every move needs one comparison
+	buttons []hookButton
+}
+
+// hookButton is the maximize button of a zoned, restored window.
+type hookButton struct {
+	window uintptr
+	area   rect
 }
 
 type hookStop struct {
@@ -55,6 +64,8 @@ var (
 	currentStops      atomic.Pointer[hookStops]
 	hookPaused        atomic.Bool
 	hookThread        uintptr
+	mainThread        uintptr
+	pressedButton     uintptr // hook thread only: the window whose maximize button press was caught
 	hookDone          chan struct{}
 	mouseHookCallback = syscall.NewCallback(onMouse)
 )
@@ -66,6 +77,11 @@ var (
 // host the hook.
 func installMouseHook() error {
 	publishStops()
+	go func() {
+		for n := range hookNotes {
+			logf("hook: %s", n)
+		}
+	}()
 	ready := make(chan error, 1)
 	hookDone = make(chan struct{})
 	go func() {
@@ -108,6 +124,9 @@ func publishStops() {
 		hs.stops = append(hs.stops, hookStop{h, s})
 		hs.bottom = max(hs.bottom, s.area.Bottom)
 	}
+	for h, r := range buttons {
+		hs.buttons = append(hs.buttons, hookButton{h, r})
+	}
 	currentStops.Store(hs)
 	hookPaused.Store(paused)
 }
@@ -116,6 +135,27 @@ func publishStops() {
 // Only moves into the top few pixels of the screen get past the first
 // comparison.
 func onMouse(nCode, wParam uintptr, ms *mouseHookStruct) uintptr {
+	if int32(nCode) >= 0 && !hookPaused.Load() && zoneMaxOn.Load() {
+		switch uint32(wParam) {
+		case wmLButtonDown:
+			w := currentStops.Load().buttonAt(ms.Pt.X, ms.Pt.Y)
+			hookNote("press at %d,%d: maximize button of %#x (%d buttons known)", ms.Pt.X, ms.Pt.Y, w, len(currentStops.Load().buttons))
+			if w != 0 {
+				pressedButton = w
+				return 1 // the app never sees the press, so it does not maximize itself
+			}
+		case wmLButtonUp:
+			if w := pressedButton; w != 0 {
+				pressedButton = 0
+				at := currentStops.Load().buttonAt(ms.Pt.X, ms.Pt.Y)
+				hookNote("release at %d,%d: button of %#x, pressed on %#x", ms.Pt.X, ms.Pt.Y, at, w)
+				if at == w {
+					pPostThreadMessageW.Call(mainThread, wmZoneMaximize, w, 0)
+				}
+				return 1 // released away from the button: a cancelled click, as Windows treats it
+			}
+		}
+	}
 	if int32(nCode) >= 0 && uint32(wParam) == wmMouseMove && !hookPaused.Load() {
 		hs := currentStops.Load()
 		limit := hs.bottom
@@ -197,6 +237,37 @@ func (hs *hookStops) stopAt(x, y int32) (stop, bool) {
 		}
 	}
 	return stop{}, false
+}
+
+// hookNotes carries click decisions from the hook thread to the log, with -v.
+// The hook never waits: a full channel drops the note.
+var hookNotes = make(chan string, 64)
+
+func hookNote(format string, a ...any) {
+	if *optVerbose {
+		select {
+		case hookNotes <- fmt.Sprintf(format, a...):
+		default:
+		}
+	}
+}
+
+// buttonAt returns the window whose maximize button is at (x, y), if that
+// window is the one showing there.
+func (hs *hookStops) buttonAt(x, y int32) uintptr {
+	if hs == nil {
+		return 0
+	}
+	for _, b := range hs.buttons {
+		a := b.area
+		if x >= a.Left && x < a.Right && y >= a.Top && y < a.Bottom {
+			if windowShowingAt(x, y) == b.window {
+				return b.window
+			}
+			return 0
+		}
+	}
+	return 0
 }
 
 // windowShowingAt finds the top-level window under a point by walking the

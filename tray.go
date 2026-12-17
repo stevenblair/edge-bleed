@@ -70,6 +70,7 @@ const (
 	cmdPause   = 1
 	cmdStartup = 2
 	cmdQuit    = 3
+	cmdZoneMax = 4
 
 	runKey   = `Software\Microsoft\Windows\CurrentVersion\Run`
 	runValue = "edge-bleed"
@@ -220,6 +221,11 @@ func showMenu() {
 		pause = "Resume"
 	}
 	appendMenu(m, mfString, cmdPause, pause)
+	zoneMaxFlags := uintptr(mfString)
+	if zoneMaxOn.Load() {
+		zoneMaxFlags |= mfChecked
+	}
+	appendMenu(m, zoneMaxFlags, cmdZoneMax, "Maximize to zone")
 	startFlags := uintptr(mfString)
 	if startupEnabled() {
 		startFlags |= mfChecked
@@ -240,6 +246,8 @@ func showMenu() {
 		setPaused(!paused)
 	case cmdStartup:
 		setStartup(!startupEnabled())
+	case cmdZoneMax:
+		setZoneMax(!zoneMaxOn.Load())
 	case cmdQuit:
 		pPostQuitMessage.Call(0)
 	}
@@ -365,4 +373,21 @@ func makeIcon() uintptr {
 	pDeleteObject.Call(hm)
 	pDeleteObject.Call(color)
 	return icon
+}
+
+// setZoneMax turns maximize to zone on or off. Windows already zone-maximized
+// stay so until they are restored.
+func setZoneMax(on bool) {
+	zoneMaxOn.Store(on)
+	*optZoneMax = on
+	if on {
+		logf("maximize to zone on")
+		queueAll()
+	} else {
+		logf("maximize to zone off")
+		for h := range buttons {
+			delete(buttons, h)
+		}
+		publishStops()
+	}
 }
