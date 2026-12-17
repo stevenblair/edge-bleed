@@ -1,0 +1,743 @@
+diff --git a/src/modules/fancyzones/FancyZonesLib/FancyZones.cpp b/src/modules/fancyzones/FancyZonesLib/FancyZones.cpp
+index 9442d54..7547043 100644
+--- a/src/modules/fancyzones/FancyZonesLib/FancyZones.cpp
++++ b/src/modules/fancyzones/FancyZonesLib/FancyZones.cpp
+@@ -32,6 +32,7 @@
+ #include <FancyZonesLib/VirtualDesktop.h>
+ #include <FancyZonesLib/WindowKeyboardSnap.h>
+ #include <FancyZonesLib/WindowMouseSnap.h>
++#include <FancyZonesLib/TopEdgeStops.h>
+ #include <FancyZonesLib/WindowUtils.h>
+ #include <FancyZonesLib/WorkArea.h>
+ #include <FancyZonesLib/WorkAreaConfiguration.h>
+@@ -234,7 +235,7 @@ struct FancyZones : public winrt::implements<FancyZones, IFancyZones, IFancyZone
+ {
+ public:
+     FancyZones(HINSTANCE hinstance, std::function<void()> disableModuleCallbackFunction) noexcept :
+-        SettingsObserver({ SettingId::EditorHotkey, SettingId::WindowSwitching, SettingId::PrevTabHotkey, SettingId::NextTabHotkey, SettingId::SpanZonesAcrossMonitors, SettingId::MonitorRotation, SettingId::MonitorRotationHotkey }),
++        SettingsObserver({ SettingId::EditorHotkey, SettingId::WindowSwitching, SettingId::PrevTabHotkey, SettingId::NextTabHotkey, SettingId::SpanZonesAcrossMonitors, SettingId::MonitorRotation, SettingId::MonitorRotationHotkey, SettingId::ExtendTabsToTopEdge }),
+         m_hinstance(hinstance),
+         m_draggingState([this]() {
+             PostMessageW(m_window, WM_PRIV_LOCATIONCHANGE, NULL, NULL);
+@@ -291,7 +292,8 @@ public:
+             PostMessageW(m_window, WM_PRIV_MOVESIZEEND, wparam, lparam);
+             break;
+         case EVENT_OBJECT_LOCATIONCHANGE:
+-            PostMessageW(m_window, WM_PRIV_LOCATIONCHANGE, wparam, lparam);
++            // Pass the window only for window moves, not caret or cursor moves, for TopEdgeStops.
++            PostMessageW(m_window, WM_PRIV_LOCATIONCHANGE, data->idObject == OBJID_WINDOW ? wparam : NULL, lparam);
+             break;
+         case EVENT_OBJECT_NAMECHANGE:
+             PostMessageW(m_window, WM_PRIV_NAMECHANGE, wparam, lparam);
+@@ -436,6 +438,7 @@ FancyZones::Run() noexcept
+     }
+ 
+     UpdateHotkey(static_cast<int>(HotkeyId::Editor), FancyZonesSettings::settings().editorHotkey, true);
++    TopEdgeStops::instance().SetEnabled(FancyZonesSettings::settings().extendTabsToTopEdge);
+     UpdateHotkey(static_cast<int>(HotkeyId::PrevTab), FancyZonesSettings::settings().prevTabHotkey, FancyZonesSettings::settings().windowSwitching);
+     UpdateHotkey(static_cast<int>(HotkeyId::NextTab), FancyZonesSettings::settings().nextTabHotkey, FancyZonesSettings::settings().windowSwitching);
+ 
+@@ -485,6 +488,7 @@ FancyZones::Run() noexcept
+ IFACEMETHODIMP_(void)
+ FancyZones::Destroy() noexcept
+ {
++    TopEdgeStops::instance().SetEnabled(false);
+     m_workAreaConfiguration.Clear();
+     BufferedPaintUnInit();
+     if (m_window)
+@@ -1009,6 +1013,19 @@ LRESULT FancyZones::WndProc(HWND window, UINT message, WPARAM wparam, LPARAM lpa
+             {
+                 MoveSizeUpdate(monitor, ptScreen);
+             }
++
++            if (auto window = reinterpret_cast<HWND>(wparam))
++            {
++                // A dragged window has no stop until it is placed.
++                if (m_windowMouseSnapper && m_windowMouseSnapper->GetDraggedWindow() == window)
++                {
++                    TopEdgeStops::instance().Remove(window);
++                }
++                else
++                {
++                    TopEdgeStops::instance().Update(window);
++                }
++            }
+         }
+         else if (message == WM_PRIV_WINDOWCREATED)
+         {
+@@ -1018,6 +1035,7 @@ LRESULT FancyZones::WndProc(HWND window, UINT message, WPARAM wparam, LPARAM lpa
+         else if (message == WM_PRIV_WINDOWDESTROYED)
+         {
+             auto hwnd = reinterpret_cast<HWND>(wparam);
++            TopEdgeStops::instance().Remove(hwnd);
+             // If the destroyed window was being dragged, abort the drag without
+             // snapping. Calling MoveSizeEnd() here would snap the now-destroyed
+             // HWND into a zone and corrupt the layout state.
+@@ -1620,6 +1638,11 @@ void FancyZones::SettingsUpdate(SettingId id)
+         }
+     }
+     break;
++    case SettingId::ExtendTabsToTopEdge:
++    {
++        TopEdgeStops::instance().SetEnabled(FancyZonesSettings::settings().extendTabsToTopEdge);
++    }
++    break;
+     case SettingId::SpanZonesAcrossMonitors:
+     {
+         // See UpdateWorkAreas() - same WindowMouseSnap dangling-WorkArea*
+diff --git a/src/modules/fancyzones/FancyZonesLib/FancyZonesLib.vcxproj b/src/modules/fancyzones/FancyZonesLib/FancyZonesLib.vcxproj
+index 112ceb6..732d93d 100644
+--- a/src/modules/fancyzones/FancyZonesLib/FancyZonesLib.vcxproj
++++ b/src/modules/fancyzones/FancyZonesLib/FancyZonesLib.vcxproj
+@@ -75,6 +75,7 @@
+     <ClInclude Include="WindowKeyboardSnap.h" />
+     <ClInclude Include="WindowMouseSnap.h" />
+     <ClInclude Include="FancyZonesWindowProperties.h" />
++    <ClInclude Include="TopEdgeStops.h" />
+     <ClInclude Include="WindowUtils.h" />
+     <ClInclude Include="Zone.h" />
+     <ClInclude Include="Colors.h" />
+@@ -132,6 +133,7 @@
+     <ClCompile Include="VirtualDesktop.cpp" />
+     <ClCompile Include="WindowKeyboardSnap.cpp" />
+     <ClCompile Include="WindowMouseSnap.cpp" />
++    <ClCompile Include="TopEdgeStops.cpp" />
+     <ClCompile Include="WindowUtils.cpp" />
+     <ClCompile Include="Zone.cpp" />
+     <ClCompile Include="WorkArea.cpp" />
+diff --git a/src/modules/fancyzones/FancyZonesLib/FancyZonesLib.vcxproj.filters b/src/modules/fancyzones/FancyZonesLib/FancyZonesLib.vcxproj.filters
+index d2a909f..da10b65 100644
+--- a/src/modules/fancyzones/FancyZonesLib/FancyZonesLib.vcxproj.filters
++++ b/src/modules/fancyzones/FancyZonesLib/FancyZonesLib.vcxproj.filters
+@@ -111,6 +111,9 @@
+     <ClInclude Include="WindowUtils.h">
+       <Filter>Header Files</Filter>
+     </ClInclude>
++    <ClInclude Include="TopEdgeStops.h">
++      <Filter>Header Files</Filter>
++    </ClInclude>
+     <ClInclude Include="LayoutConfigurator.h">
+       <Filter>Header Files</Filter>
+     </ClInclude>
+@@ -233,6 +236,9 @@
+     <ClCompile Include="WindowUtils.cpp">
+       <Filter>Source Files</Filter>
+     </ClCompile>
++    <ClCompile Include="TopEdgeStops.cpp">
++      <Filter>Source Files</Filter>
++    </ClCompile>
+     <ClCompile Include="LayoutConfigurator.cpp">
+       <Filter>Source Files</Filter>
+     </ClCompile>
+diff --git a/src/modules/fancyzones/FancyZonesLib/Settings.cpp b/src/modules/fancyzones/FancyZonesLib/Settings.cpp
+index afdaa81..ec1bc46 100644
+--- a/src/modules/fancyzones/FancyZonesLib/Settings.cpp
++++ b/src/modules/fancyzones/FancyZonesLib/Settings.cpp
+@@ -36,6 +36,7 @@ namespace NonLocalizable
+     const wchar_t MakeDraggedWindowTransparentID[] = L"fancyzones_makeDraggedWindowTransparent";
+     const wchar_t AllowChildWindowSnapID[] = L"fancyzones_allowChildWindowSnap";
+     const wchar_t DisableRoundCornersOnSnapping[] = L"fancyzones_disableRoundCornersOnSnap";
++    const wchar_t ExtendTabsToTopEdgeID[] = L"fancyzones_extendTabsToTopEdge";
+ 
+     const wchar_t SystemThemeID[] = L"fancyzones_systemTheme";
+     const wchar_t ZoneColorID[] = L"fancyzones_zoneColor";
+@@ -138,6 +139,7 @@ void FancyZonesSettings::LoadSettings()
+         SetBoolFlag(values, NonLocalizable::MonitorRotationID, SettingId::MonitorRotation, m_settings.monitorRotation);
+         SetBoolFlag(values, NonLocalizable::SystemThemeID, SettingId::SystemTheme, m_settings.systemTheme);
+         SetBoolFlag(values, NonLocalizable::ShowZoneNumberID, SettingId::ShowZoneNumber, m_settings.showZoneNumber);
++        SetBoolFlag(values, NonLocalizable::ExtendTabsToTopEdgeID, SettingId::ExtendTabsToTopEdge, m_settings.extendTabsToTopEdge);
+         SetBoolFlag(values, NonLocalizable::AllowChildWindowSnapID, SettingId::AllowSnapChildWindows, m_settings.allowSnapChildWindows);
+         SetBoolFlag(values, NonLocalizable::DisableRoundCornersOnSnapping, SettingId::DisableRoundCornersOnSnapping, m_settings.disableRoundCorners);
+ 
+diff --git a/src/modules/fancyzones/FancyZonesLib/Settings.h b/src/modules/fancyzones/FancyZonesLib/Settings.h
+index 3999572..c945982 100644
+--- a/src/modules/fancyzones/FancyZonesLib/Settings.h
++++ b/src/modules/fancyzones/FancyZonesLib/Settings.h
+@@ -59,6 +59,7 @@ struct Settings
+     bool showZoneNumber = true;
+     bool allowSnapChildWindows = false;
+     bool disableRoundCorners = false;
++    bool extendTabsToTopEdge = false;
+     std::wstring zoneColor = L"#AACDFF";
+     std::wstring zoneBorderColor = L"#FFFFFF";
+     std::wstring zoneHighlightColor = L"#008CFF";
+diff --git a/src/modules/fancyzones/FancyZonesLib/SettingsConstants.h b/src/modules/fancyzones/FancyZonesLib/SettingsConstants.h
+index bd3ba3a..936dc6f 100644
+--- a/src/modules/fancyzones/FancyZonesLib/SettingsConstants.h
++++ b/src/modules/fancyzones/FancyZonesLib/SettingsConstants.h
+@@ -44,4 +44,5 @@ enum class SettingId
+     ExcludedApps,
+     AllowSnapChildWindows,
+     DisableRoundCornersOnSnapping,
++    ExtendTabsToTopEdge,
+ };
+diff --git a/src/modules/fancyzones/FancyZonesLib/TopEdgeStops.cpp b/src/modules/fancyzones/FancyZonesLib/TopEdgeStops.cpp
+new file mode 100644
+index 0000000..95410af
+--- /dev/null
++++ b/src/modules/fancyzones/FancyZonesLib/TopEdgeStops.cpp
+@@ -0,0 +1,400 @@
++#include "pch.h"
++#include "TopEdgeStops.h"
++
++#include <future>
++
++#include <common/logger/logger.h>
++
++#include <FancyZonesLib/FancyZonesWindowProperties.h>
++#include <FancyZonesLib/Settings.h>
++#include <FancyZonesLib/WindowUtils.h>
++
++namespace
++{
++    // The deepest the pointer is held below the screen edge, at 100% scaling.
++    constexpr int MaxStopDepth = 48;
++
++    // How far the caption buttons must reach below the tabs for the pointer to be held on the tabs.
++    constexpr int MinCaptionButtonsBelowTabs = 16;
++
++    LONG Scale(int value, int dpi) noexcept
++    {
++        return static_cast<LONG>(MulDiv(value, dpi, USER_DEFAULT_SCREEN_DPI));
++    }
++
++    // Ask what is under a point the way Windows does for the cursor: the deepest visible child window
++    // under it answers first, and a child that answers HTTRANSPARENT hands the question to its parent.
++    // File Explorer, for one, draws its tabs and title bar in a child window.
++    std::optional<LRESULT> HitTestLikeCursor(HWND window, POINT ptScreen) noexcept
++    {
++        std::vector<HWND> chain{ window };
++        for (HWND current = window; chain.size() < 16;)
++        {
++            POINT ptClient = ptScreen;
++            ScreenToClient(current, &ptClient);
++            HWND child = ChildWindowFromPointEx(current, ptClient, CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT);
++            if (!child || child == current)
++            {
++                break;
++            }
++
++            chain.push_back(child);
++            current = child;
++        }
++
++        for (auto it = chain.rbegin(); it != chain.rend(); ++it)
++        {
++            DWORD_PTR hit = HTNOWHERE;
++            if (!SendMessageTimeoutW(*it, WM_NCHITTEST, 0, MAKELPARAM(ptScreen.x, ptScreen.y), SMTO_ABORTIFHUNG, 100, &hit))
++            {
++                return std::nullopt;
++            }
++
++            if (static_cast<LRESULT>(hit) != HTTRANSPARENT)
++            {
++                return static_cast<LRESULT>(hit);
++            }
++        }
++
++        return HTTRANSPARENT;
++    }
++
++    // The top-level window showing at a point, found by walking the window stack from the top and
++    // skipping hidden, minimized, cloaked and click-through windows. Unlike WindowFromPoint it sends
++    // no message to other processes, so a hung app cannot stall the mouse hook.
++    HWND WindowShowingAt(POINT pt) noexcept
++    {
++        HWND window = GetTopWindow(nullptr);
++        for (int i = 0; window && i < 1000; i++, window = GetWindow(window, GW_HWNDNEXT))
++        {
++            RECT rect{};
++            if (!IsWindowVisible(window) || IsIconic(window) || !GetWindowRect(window, &rect) || !PtInRect(&rect, pt))
++            {
++                continue;
++            }
++
++            DWORD cloaked = 0;
++            DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
++            if (!cloaked && !(GetWindowLongW(window, GWL_EXSTYLE) & WS_EX_TRANSPARENT))
++            {
++                return window;
++            }
++        }
++
++        return nullptr;
++    }
++}
++
++TopEdgeStops& TopEdgeStops::instance()
++{
++    static TopEdgeStops instance;
++    return instance;
++}
++
++// The hook runs on a thread of its own that does nothing else. Windows waits for a low-level hook on
++// every mouse event, and skips it, then removes it for good, if its thread is busy. The main thread
++// waits on other apps while it measures windows, so it cannot host the hook.
++void TopEdgeStops::SetEnabled(bool enabled) noexcept
++{
++    if (enabled && !m_enabled)
++    {
++        std::promise<DWORD> started;
++        auto threadId = started.get_future();
++        m_hookThread = std::thread([&started]() {
++            HHOOK hook = SetWindowsHookExW(WH_MOUSE_LL, MouseProc, GetModuleHandleW(nullptr), 0);
++            if (!hook)
++            {
++                Logger::error(L"Failed to install the top edge mouse hook");
++                started.set_value(0);
++                return;
++            }
++
++            started.set_value(GetCurrentThreadId());
++            MSG msg;
++            while (GetMessageW(&msg, nullptr, 0, 0) > 0)
++            {
++            }
++
++            UnhookWindowsHookEx(hook);
++        });
++
++        m_hookThreadId = threadId.get();
++        if (!m_hookThreadId)
++        {
++            m_hookThread.join();
++            return;
++        }
++
++        m_enabled = true;
++        EnumWindows(UpdateWindowProc, 0);
++    }
++    else if (!enabled && m_enabled)
++    {
++        m_enabled = false;
++        PostThreadMessageW(m_hookThreadId, WM_QUIT, 0, 0);
++        m_hookThread.join();
++        m_hookThreadId = 0;
++        m_stops.clear();
++        Publish();
++    }
++}
++
++BOOL CALLBACK TopEdgeStops::UpdateWindowProc(HWND window, LPARAM)
++{
++    instance().Update(window);
++    return TRUE;
++}
++
++void TopEdgeStops::Remove(HWND window) noexcept
++{
++    if (m_stops.erase(window))
++    {
++        Publish();
++    }
++}
++
++void TopEdgeStops::Update(HWND window) noexcept
++{
++    if (!m_enabled || !window || !IsWindowVisible(window) || !FancyZonesWindowUtils::IsRoot(window) ||
++        IsIconic(window) || FancyZonesWindowUtils::IsWindowMaximized(window) ||
++        FancyZonesWindowProperties::RetrieveZoneIndexProperty(window).empty())
++    {
++        Remove(window);
++        return;
++    }
++
++    HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONULL);
++    MONITORINFO monitorInfo{ sizeof(monitorInfo) };
++    RECT windowRect{};
++    RECT frameRect{};
++    if (!monitor || !GetMonitorInfoW(monitor, &monitorInfo) || monitorInfo.rcWork.top != monitorInfo.rcMonitor.top ||
++        !GetWindowRect(window, &windowRect) ||
++        FAILED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &frameRect, sizeof(frameRect))))
++    {
++        // No monitor, or the taskbar or an app bar is along the top edge
++        Remove(window);
++        return;
++    }
++
++    const LONG edge = monitorInfo.rcMonitor.top;
++    const int dpi = static_cast<int>(GetDpiForWindow(window));
++    const LONG maxDepth = Scale(MaxStopDepth, dpi);
++
++    // Zones put the frame at the edge or a few pixels above it. With a monitor above, the pointer
++    // has to be able to cross the edge.
++    const RECT above{ frameRect.left, edge - 1, frameRect.right, edge };
++    if (frameRect.top > edge + 1 || frameRect.top <= edge - maxDepth || MonitorFromRect(&above, MONITOR_DEFAULTTONULL))
++    {
++        Remove(window);
++        return;
++    }
++
++    // Going down from the edge, tabs answer HTCLIENT, the drag strip HTCAPTION and the resize
++    // border HTTOP. Sample a few points on the left half, clear of the caption buttons.
++    const LONG width = frameRect.right - frameRect.left;
++    const LONG samples[] = { Scale(60, dpi), Scale(100, dpi), Scale(160, dpi), Scale(240, dpi), width / 4 };
++    LONG firstTab = -1;
++    LONG belowResizeBorder = -1;
++    for (const LONG dx : samples)
++    {
++        if (dx <= 0 || dx >= width / 2)
++        {
++            continue;
++        }
++
++        for (LONG y = edge; y < edge + maxDepth && (firstTab < 0 || y < firstTab); y++)
++        {
++            const auto hit = HitTestLikeCursor(window, { frameRect.left + dx, y });
++            if (!hit)
++            {
++                return;
++            }
++
++            if (belowResizeBorder < 0 && *hit != HTTOP && *hit != HTTOPLEFT && *hit != HTTOPRIGHT)
++            {
++                belowResizeBorder = y;
++            }
++
++            if (*hit == HTCLIENT)
++            {
++                firstTab = y;
++                break;
++            }
++        }
++    }
++
++    // Holding the pointer on the tabs suits tabs in the title bar, where the caption buttons reach
++    // well below the tabs' top. With a normal title bar it would keep the pointer off the title
++    // bar, so there it is held just below the resize border.
++    LONG captionButtonsBottom = -1;
++    if (firstTab >= 0)
++    {
++        for (const LONG dx : { Scale(20, dpi), Scale(70, dpi), Scale(120, dpi) })
++        {
++            bool inside = false;
++            for (LONG y = edge; y < edge + 2 * maxDepth; y++)
++            {
++                const auto hit = HitTestLikeCursor(window, { frameRect.right - dx, y });
++                if (!hit)
++                {
++                    break;
++                }
++
++                if (*hit == HTCLOSE || *hit == HTMAXBUTTON || *hit == HTMINBUTTON)
++                {
++                    inside = true;
++                    captionButtonsBottom = (std::max)(captionButtonsBottom, y);
++                }
++                else if (inside)
++                {
++                    break;
++                }
++            }
++        }
++    }
++
++    LONG stopY = belowResizeBorder;
++    if (firstTab >= 0 && captionButtonsBottom - firstTab >= Scale(MinCaptionButtonsBelowTabs, dpi))
++    {
++        stopY = firstTab;
++    }
++
++    if (stopY <= edge)
++    {
++        Remove(window);
++        return;
++    }
++
++    // The hook sees where a move would put the pointer before Windows keeps it on the screen, so a
++    // quick push up arrives with y above the screen. With no monitor above, the stop reaches up
++    // without limit.
++    const Stop stop{ { windowRect.left, LONG_MIN / 2, windowRect.right, stopY }, stopY, frameRect.left, frameRect.right, edge };
++    const auto existing = m_stops.find(window);
++    if (existing == m_stops.end() || !EqualRect(&existing->second.area, &stop.area) || existing->second.stopY != stop.stopY ||
++        existing->second.frameLeft != stop.frameLeft || existing->second.frameRight != stop.frameRight)
++    {
++        m_stops[window] = stop;
++        Publish();
++    }
++}
++
++void TopEdgeStops::Publish() noexcept
++{
++    auto snapshot = std::make_shared<Snapshot>();
++    for (const auto& [window, stop] : m_stops)
++    {
++        snapshot->stops.emplace_back(window, stop);
++        snapshot->bottom = (std::max)(snapshot->bottom, stop.area.bottom);
++    }
++
++    std::scoped_lock lock(m_snapshotMutex);
++    m_snapshot = std::move(snapshot);
++}
++
++// The stop of the window showing at a point, if the point is in it. Windows in the same zone are
++// stacked, with stops in the same place, so find the window in front first. A point above the
++// screen is checked on the screen's top row, where Windows will put the pointer.
++const TopEdgeStops::Stop* TopEdgeStops::StopAt(const Snapshot& snapshot, POINT pt) noexcept
++{
++    HWND front = nullptr;
++    LONG frontY = LONG_MIN;
++    for (const auto& [window, stop] : snapshot.stops)
++    {
++        if (!PtInRect(&stop.area, pt))
++        {
++            continue;
++        }
++
++        if (const LONG probeY = (std::max)(pt.y, stop.edge); !front || probeY != frontY)
++        {
++            front = WindowShowingAt({ pt.x, probeY });
++            frontY = probeY;
++        }
++
++        if (window == front)
++        {
++            return &stop;
++        }
++    }
++
++    return nullptr;
++}
++
++// Where to put the pointer instead of target, if target is in the stop of the window showing there.
++// Windows treats a window's invisible side borders as part of it, so a stop spans them too. Above
++// the stop row there, the pointer skips the border in the direction it is moving: into the window's
++// frame when entering, or past the border when leaving, where the next window's stop applies.
++bool TopEdgeStops::Resolve(const Snapshot& snapshot, POINT target, LONG fromX, POINT& result) noexcept
++{
++    const Stop* stop = StopAt(snapshot, target);
++    if (!stop)
++    {
++        return false;
++    }
++
++    LONG x = target.x;
++    for (int i = 0; i < 4; i++)
++    {
++        if (x >= stop->frameLeft && x < stop->frameRight)
++        {
++            result = { x, stop->stopY };
++            return true;
++        }
++        else if (x < stop->frameLeft && x < fromX)
++        {
++            x = stop->area.left - 1; // leaving to the left
++        }
++        else if (x < stop->frameLeft)
++        {
++            result = { stop->frameLeft, stop->stopY };
++            return true;
++        }
++        else if (x > fromX)
++        {
++            x = stop->area.right; // leaving to the right
++        }
++        else
++        {
++            result = { stop->frameRight - 1, stop->stopY };
++            return true;
++        }
++
++        const Stop* next = StopAt(snapshot, { x, target.y });
++        if (!next)
++        {
++            result = { x, target.y }; // past the border, into a window without a stop
++            return true;
++        }
++
++        stop = next;
++    }
++
++    result = { x, stop->stopY };
++    return true;
++}
++
++// Runs on the hook thread for every mouse event in the session, so it must be quick. Only moves
++// into the top few pixels of a screen get past the first comparison.
++LRESULT CALLBACK TopEdgeStops::MouseProc(int nCode, WPARAM wParam, LPARAM lParam)
++{
++    if (nCode == HC_ACTION && wParam == WM_MOUSEMOVE)
++    {
++        std::shared_ptr<const Snapshot> snapshot;
++        {
++            auto& self = instance();
++            std::scoped_lock lock(self.m_snapshotMutex);
++            snapshot = self.m_snapshot;
++        }
++
++        const auto* info = reinterpret_cast<const MSLLHOOKSTRUCT*>(lParam);
++        POINT from{};
++        POINT result{};
++        if (info->pt.y < snapshot->bottom && GetCursorPos(&from) && Resolve(*snapshot, info->pt, from.x, result))
++        {
++            SetCursorPos(result.x, result.y);
++            return 1; // drop the move that went too far
++        }
++    }
++
++    return CallNextHookEx(nullptr, nCode, wParam, lParam);
++}
+diff --git a/src/modules/fancyzones/FancyZonesLib/TopEdgeStops.h b/src/modules/fancyzones/FancyZonesLib/TopEdgeStops.h
+new file mode 100644
+index 0000000..5ae4be2
+--- /dev/null
++++ b/src/modules/fancyzones/FancyZonesLib/TopEdgeStops.h
+@@ -0,0 +1,63 @@
++#pragma once
++
++#include <climits>
++#include <memory>
++#include <mutex>
++#include <thread>
++#include <unordered_map>
++#include <vector>
++
++// A zoned window is a restored window, so its top few pixels are a resize border, and many apps
++// draw a drag strip above their tabs. A maximized window has neither at the screen edge, so the
++// pointer stops on its tabs when pushed to the top of the screen. TopEdgeStops gives zoned windows
++// along the top of a screen the same behavior without moving them: it measures where each window's
++// tabs start, and a low-level mouse hook holds the pointer on that row when it heads above it.
++class TopEdgeStops
++{
++public:
++    static TopEdgeStops& instance();
++
++    // Starts or stops the mouse hook. Call from the FancyZones main thread, like Update and Remove.
++    void SetEnabled(bool enabled) noexcept;
++
++    // Measures a window again after it has moved, been shown or been hidden.
++    void Update(HWND window) noexcept;
++    void Remove(HWND window) noexcept;
++
++private:
++    // The strip along the top of a window that the pointer is kept out of. It spans the window's
++    // invisible side borders too, and frameLeft and frameRight are where its visible frame starts
++    // and ends.
++    struct Stop
++    {
++        RECT area;
++        LONG stopY;
++        LONG frameLeft;
++        LONG frameRight;
++        LONG edge; // the top of the screen
++    };
++
++    // What the mouse hook reads: a copy of the stops, replaced as a whole whenever one changes,
++    // so the hook thread never shares the map with the main thread.
++    struct Snapshot
++    {
++        std::vector<std::pair<HWND, Stop>> stops;
++        LONG bottom = LONG_MIN; // the lowest stop row, so almost every move needs one comparison
++    };
++
++    static LRESULT CALLBACK MouseProc(int nCode, WPARAM wParam, LPARAM lParam);
++    static BOOL CALLBACK UpdateWindowProc(HWND window, LPARAM lParam);
++    static const Stop* StopAt(const Snapshot& snapshot, POINT pt) noexcept;
++    static bool Resolve(const Snapshot& snapshot, POINT target, LONG fromX, POINT& result) noexcept;
++    void Publish() noexcept;
++
++    // Main thread only
++    bool m_enabled = false;
++    std::unordered_map<HWND, Stop> m_stops;
++    std::thread m_hookThread;
++    DWORD m_hookThreadId = 0;
++
++    // Shared with the hook thread
++    std::mutex m_snapshotMutex;
++    std::shared_ptr<const Snapshot> m_snapshot = std::make_shared<Snapshot>();
++};
+diff --git a/src/settings-ui/Settings.UI.Library/FZConfigProperties.cs b/src/settings-ui/Settings.UI.Library/FZConfigProperties.cs
+index 9eb5744..e191216 100644
+--- a/src/settings-ui/Settings.UI.Library/FZConfigProperties.cs
++++ b/src/settings-ui/Settings.UI.Library/FZConfigProperties.cs
+@@ -61,6 +61,7 @@ namespace Microsoft.PowerToys.Settings.UI.Library
+             FancyzonesAllowPopupWindowSnap = new BoolProperty();
+             FancyzonesAllowChildWindowSnap = new BoolProperty();
+             FancyzonesDisableRoundCornersOnSnap = new BoolProperty();
++            FancyzonesExtendTabsToTopEdge = new BoolProperty();
+             FancyzonesExcludedApps = new StringProperty();
+             FancyzonesInActiveColor = new StringProperty(ConfigDefaults.DefaultFancyZonesInActiveColor);
+             FancyzonesBorderColor = new StringProperty(ConfigDefaults.DefaultFancyzonesBorderColor);
+@@ -136,6 +137,9 @@ namespace Microsoft.PowerToys.Settings.UI.Library
+         [JsonPropertyName("fancyzones_disableRoundCornersOnSnap")]
+         public BoolProperty FancyzonesDisableRoundCornersOnSnap { get; set; }
+ 
++        [JsonPropertyName("fancyzones_extendTabsToTopEdge")]
++        public BoolProperty FancyzonesExtendTabsToTopEdge { get; set; }
++
+         [JsonPropertyName("fancyzones_zoneHighlightColor")]
+         public StringProperty FancyzonesZoneHighlightColor { get; set; }
+ 
+diff --git a/src/settings-ui/Settings.UI/SettingsXAML/Views/FancyZonesPage.xaml b/src/settings-ui/Settings.UI/SettingsXAML/Views/FancyZonesPage.xaml
+index acd6c05..4c1b2bf 100644
+--- a/src/settings-ui/Settings.UI/SettingsXAML/Views/FancyZonesPage.xaml
++++ b/src/settings-ui/Settings.UI/SettingsXAML/Views/FancyZonesPage.xaml
+@@ -252,6 +252,9 @@
+                             <tkcontrols:SettingsCard Name="FancyZonesAllowChildWindowSnap" ContentAlignment="Left">
+                                 <CheckBox x:Uid="FancyZones_AllowChildWindowSnap" IsChecked="{x:Bind ViewModel.AllowChildWindowSnap, Mode=TwoWay}" />
+                             </tkcontrols:SettingsCard>
++                            <tkcontrols:SettingsCard Name="FancyZonesExtendTabsToTopEdge" ContentAlignment="Left">
++                                <CheckBox x:Uid="FancyZones_ExtendTabsToTopEdge" IsChecked="{x:Bind ViewModel.ExtendTabsToTopEdge, Mode=TwoWay}" />
++                            </tkcontrols:SettingsCard>
+                             <tkcontrols:SettingsCard
+                                 Name="FancyZonesDisableRoundCornersOnWindowSnap"
+                                 ContentAlignment="Left"
+diff --git a/src/settings-ui/Settings.UI/Strings/en-us/Resources.resw b/src/settings-ui/Settings.UI/Strings/en-us/Resources.resw
+index 4bf4f1f..1d5ec73 100644
+--- a/src/settings-ui/Settings.UI/Strings/en-us/Resources.resw
++++ b/src/settings-ui/Settings.UI/Strings/en-us/Resources.resw
+@@ -3634,6 +3634,9 @@ Right-click to remove the key combination, thereby deactivating the shortcut.</v
+   <data name="FancyZones_AllowChildWindowSnap.Content" xml:space="preserve">
+     <value>Allow child windows snapping</value>
+   </data>
++  <data name="FancyZones_ExtendTabsToTopEdge.Content" xml:space="preserve">
++    <value>Stop the pointer on the tabs of windows in top zones, like a maximized window</value>
++  </data>
+   <data name="Shell_WhatsNew.Content" xml:space="preserve">
+     <value>What's new</value>
+   </data>
+diff --git a/src/settings-ui/Settings.UI/ViewModels/FancyZonesViewModel.cs b/src/settings-ui/Settings.UI/ViewModels/FancyZonesViewModel.cs
+index 4a255ae..b24fb6f 100644
+--- a/src/settings-ui/Settings.UI/ViewModels/FancyZonesViewModel.cs
++++ b/src/settings-ui/Settings.UI/ViewModels/FancyZonesViewModel.cs
+@@ -87,6 +87,7 @@ namespace Microsoft.PowerToys.Settings.UI.ViewModels
+             _allowPopupWindowSnap = Settings.Properties.FancyzonesAllowPopupWindowSnap.Value;
+             _allowChildWindowSnap = Settings.Properties.FancyzonesAllowChildWindowSnap.Value;
+             _disableRoundCornersOnSnap = Settings.Properties.FancyzonesDisableRoundCornersOnSnap.Value;
++            _extendTabsToTopEdge = Settings.Properties.FancyzonesExtendTabsToTopEdge.Value;
+             _highlightOpacity = Settings.Properties.FancyzonesHighlightOpacity.Value;
+             _excludedApps = Settings.Properties.FancyzonesExcludedApps.Value;
+             _systemTheme = Settings.Properties.FancyzonesSystemTheme.Value;
+@@ -190,6 +191,7 @@ namespace Microsoft.PowerToys.Settings.UI.ViewModels
+         private bool _allowPopupWindowSnap;
+         private bool _allowChildWindowSnap;
+         private bool _disableRoundCornersOnSnap;
++        private bool _extendTabsToTopEdge;
+ 
+         private int _highlightOpacity;
+         private bool _layoutNameLabelEnabled;
+@@ -704,6 +706,24 @@ namespace Microsoft.PowerToys.Settings.UI.ViewModels
+             }
+         }
+ 
++        public bool ExtendTabsToTopEdge
++        {
++            get
++            {
++                return _extendTabsToTopEdge;
++            }
++
++            set
++            {
++                if (value != _extendTabsToTopEdge)
++                {
++                    _extendTabsToTopEdge = value;
++                    Settings.Properties.FancyzonesExtendTabsToTopEdge.Value = value;
++                    NotifyPropertyChanged();
++                }
++            }
++        }
++
+         public bool DisableRoundCornersOnWindowSnap
+         {
+             get
