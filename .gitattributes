@@ -3,3 +3,4 @@
 # Go files keep LF everywhere, so gofmt agrees on any checkout, Windows included
 *.go text eol=lf
 go.mod text eol=lf
+*.sh text eol=lf

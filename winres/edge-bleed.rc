@@ -1,0 +1,2 @@
+// The app icon. Windows shows the first icon resource as the program's icon.
+1 ICON "edge-bleed.ico"

@@ -108,6 +108,8 @@ go build -ldflags "-H=windowsgui" -o edge-bleed.exe .
 
 Without `-ldflags "-H=windowsgui"` it runs with a console window and logs there; stop it with Ctrl+C.
 
+The app icon comes from `rsrc_windows_amd64.syso`, a compiled Windows resource that Go links into every Windows amd64 build by itself. If you change the icon, run `winres/make.sh` to rebuild it (it needs ImageMagick, Python 3, and GNU `windres` from MinGW or TDM-GCC), and commit the result.
+
 ## Tests
 
 `go test ./...` runs the tests that need no windows. The rest are live tests, skipped unless `EB_LIVE=1` is set: they show small topmost test windows at the top left of the main monitor and check where the pointer is held, for tabs in the title bar, a normal title bar, stacked windows, and side-by-side windows. Two of them move the real pointer, one with a push that overshoots the screen and one with a click on a test window's maximize button, and then put it back. Do not use the mouse while they run.
@@ -125,6 +127,7 @@ $env:EB_LIVE = "1"; go test ./...
 - `tray.go`: the tray icon, menu, and Start at sign-in.
 - `theme.go`: light and dark mode for the tray icon and menu. Windows has no documented way to give a program's menus the dark look, so it uses the two undocumented `uxtheme.dll` functions that Windows' own apps use, and leaves menus light where they are missing.
 - `diag.go`: the `-diag` log.
+- `winres/`: the app icon: its two SVG sources (with the pointer for large sizes, without for 32 px and smaller), the packed `.ico`, and `make.sh` to rebuild it and `rsrc_windows_amd64.syso`.
 - `docs/`: the demo GIF, recorded with a fresh Firefox profile and a test copy of edge-bleed.
 - `experiments/`: PowerShell scripts and [FINDINGS.md](experiments/FINDINGS.md) from the experiments behind Maximize to zone. The scripts open throwaway windows and some move the pointer.
 - `upstream/`: a draft patch that builds the pointer stop into FancyZones itself, against PowerToys commit 10a727d. It has never been compiled.

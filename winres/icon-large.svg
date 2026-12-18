@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- A window whose tab strip runs right up to the top edge, with the pointer resting on a tab. -->
+  <rect x="14" y="14" width="228" height="228" rx="26" fill="#24232B" stroke="#8E8D99" stroke-width="6"/>
+  <path d="M14 40 a26 26 0 0 1 26 -26 h176 a26 26 0 0 1 26 26 v52 h-228 z" fill="#4C9AFF"/>
+  <rect x="44" y="120" width="132" height="16" rx="8" fill="#5D5C68"/>
+  <rect x="44" y="152" width="168" height="16" rx="8" fill="#474651"/>
+  <rect x="44" y="184" width="104" height="16" rx="8" fill="#474651"/>
+  <path d="M150 30 L150 104 L166 89 L178 116 L190 110 L178 84 L200 84 Z" fill="#FFFFFF" stroke="#1B1A21" stroke-width="6" stroke-linejoin="round"/>
+</svg>
