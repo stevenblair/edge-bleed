@@ -33,7 +33,8 @@ foreach ($kind in $Kinds) {
   [X]::ShowWindow($h, 3) | Out-Null   # SW_MAXIMIZE
   Report $h 'maximized normally'
   $m = [X]::Rect($h)
-  $ov = @{ L = 0 - $m.L; T = 0 - $m.T; R = $m.R - 5120; B = $m.B - 1392 }
+  $wa = [System.Windows.Forms.Screen]::FromHandle($h).WorkingArea
+  $ov = @{ L = $wa.Left - $m.L; T = $wa.Top - $m.T; R = $m.R - $wa.Right; B = $m.B - $wa.Bottom }
   "  overhang past the work area: left $($ov.L), top $($ov.T), right $($ov.R), bottom $($ov.B)"
 
   # A1: maximized window sized to exactly the zone.

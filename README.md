@@ -1,44 +1,88 @@
 # edge-bleed
 
-Prototype that makes the top screen edge reach the tabs of windows that PowerToys FancyZones has snapped into a zone at the top of a monitor, as it does for a maximized window.
+Makes the top edge of the screen reach the tabs of windows snapped with [PowerToys FancyZones](https://learn.microsoft.com/windows/powertoys/fancyzones), the way it does for a maximized window.
 
-A zoned window is an ordinary restored window, so its top few pixels are a resize border and browsers can add a drag strip above the tabs. edge-bleed leaves windows where FancyZones puts them and stops the pointer instead. It finds where each window's tabs start by asking the window what is under each point down from the top edge (`WM_NCHITTEST`, through child windows the way Windows does for the cursor). A low-level mouse hook then holds the pointer on that row when it heads above it, so pushing the mouse to the top lands on a tab. It finds zoned windows by the `FancyZones_zones` window property that FancyZones sets.
+## Why
 
-It acts on every zoned window, with one safeguard. It holds the pointer on the tabs only when the minimize, maximize, and close buttons reach well below them, as they do in File Explorer and Claude. In an app with a normal title bar that would keep the pointer off the title bar, so there it holds the pointer just below the resize border.
+On a maximized window you can throw the pointer at the top of the screen and land on a tab: the screen edge stops the pointer for you, so the tabs are an easy target ([Fitts's law](https://en.wikipedia.org/wiki/Fitts%27s_law)). On an ultrawide monitor you rarely maximize. You split the screen into zones with FancyZones instead, and a window in a zone is an ordinary restored window. Its top few pixels are a resize border, and browsers add an empty strip above their tabs, so the same throw lands on a resize cursor.
 
-The stop applies only where the zoned window is the one showing under the pointer, and not where another monitor sits above, so the pointer can still cross to it.
+edge-bleed fixes that without moving any window. It measures where each zoned window's tabs start and stops the pointer on that row when it heads higher, so pushing the mouse to the top lands on a tab again.
 
-## Maximize to zone (prototype)
+## Requirements
 
-Off unless turned on from the tray menu or with `-zonemax`. The maximize button of a zoned window then maximizes it within its zone, not over the whole monitor. The app switches to its maximized layout, so its tabs reach the top edge with no resize border, and Windows draws no border, shadow, or rounded corners. Restore returns it to the zone as an ordinary window. Double-clicking the title bar, Win+Up, and the window menu still maximize to the whole monitor.
+- Windows 11, with PowerToys FancyZones. Tested on one monitor at 100% scaling; more monitors and other scaling are handled but less tested.
+- To build it yourself: Go 1.27 or later.
+
+## Install
+
+Download `edge-bleed.exe` from [Releases](https://github.com/stevenblair/edge-bleed/releases) and run it. Or build it:
+
+```powershell
+go install -ldflags "-H=windowsgui" github.com/stevenblair/edge-bleed@latest
+```
+
+The release builds are not code-signed. Because edge-bleed watches the mouse with a low-level hook and can add itself to sign-in, Windows SmartScreen or antivirus software may warn about it. Build it from source if you would rather check the code first.
+
+## Using it
+
+edge-bleed runs in the background with a tray icon, a window outline with a blue tab strip at the top. Click the icon for its menu:
+
+- **Pause** lets the pointer reach the top edge again and leaves maximize buttons alone. **Resume** starts both again.
+- **Maximize to zone** (off when edge-bleed starts) makes the maximize button of a zoned window maximize it within its zone. See [Maximize to zone](#maximize-to-zone).
+- **Fix screensaver** (off until you turn it on, then remembered) works around Windows 11 sometimes not starting the screensaver. See [Fix screensaver](#fix-screensaver).
+- **Start at sign-in** starts this copy of edge-bleed when you sign in to Windows.
+- **Quit** exits.
+
+Only one copy runs at a time.
+
+## How the pointer stop works
+
+edge-bleed finds zoned windows by the `FancyZones_zones` window property that FancyZones sets. For each one at the top of a screen, it asks the window what is under each point going down from the top edge (`WM_NCHITTEST`, through child windows the way Windows does when it picks the cursor). Tabs answer as client area, the empty strip as title bar, and the resize border as a sizing edge, so the first tab row is the first client row.
+
+A low-level mouse hook then holds the pointer on that row when a move would take it higher. It acts on every zoned window, with one safeguard. It holds the pointer on the tabs only when the minimize, maximize, and close buttons reach well below them, as they do when tabs share the title bar, as in Firefox, File Explorer, and Claude. In an app with a normal title bar that would keep the pointer off the title bar, so there it holds the pointer just below the resize border.
+
+Details of how the hook decides:
+
+- The hook sees where a move would put the pointer before Windows keeps it on the screen, so a quick push up arrives aimed above the screen. Stops reach up past the top, and the window in front is checked on the screen's top row.
+- Windows in one zone are stacked, with stops in the same place, so the hook finds the window in front first and uses its stop.
+- A stop spans the window's invisible side borders too. Along the top, the pointer skips a border in the direction it is moving, so it never lands on one.
+- The hook runs on a thread of its own. Windows skips a low-level hook whose thread is busy, then removes it for good.
+
+It leaves these alone:
+
+- Maximized and minimized windows
+- Monitors with the taskbar or an app bar at the top
+- Windows with another monitor directly above, so the pointer can still cross to it
+- Windows being dragged
+
+## Maximize to zone
+
+Off when edge-bleed starts; turn it on from the tray menu or with `-zonemax`. A prototype.
+
+The maximize button of a zoned window then maximizes it within its zone, not over the whole monitor. The app switches to its maximized layout, so its tabs reach the top edge with no resize border, and Windows draws no border, shadow, or rounded corners. Restore returns it to the zone as an ordinary window. Double-clicking the title bar, Win+Up, and the window menu still maximize over the whole monitor.
 
 How it works: the mouse hook catches the click on the maximize button, so the app never sees it, and edge-bleed sets the window's maximized style bit. A maximized app expects its frame to hang off the screen and insets its content by that much (8px at 100% scaling), so the window hangs past the sides of its zone that lie on a screen edge, as a real maximize does, and fits the zone exactly on the sides that meet other zones.
 
-Known limits, from `experiments/FINDINGS.md`:
+Known limits, from [experiments/FINDINGS.md](experiments/FINDINGS.md):
 
-- On the sides that meet other zones, Firefox and Notepad show a dark strip inside their own zone (8px in Firefox, 6px in Notepad): the maximized frame they paint themselves, which nothing outside the app can remove or recolour. Neighbouring zones are left untouched.
-- Windows sends a zone-maximized window back to the whole monitor after minimize and restore, and probably when the taskbar or display changes. edge-bleed puts it back in its zone, which shows as a jump.
+- On the sides that meet other zones, Firefox and Notepad show a dark strip inside their own zone (8px in Firefox, 6px in Notepad). It is the maximized frame they paint themselves, which nothing outside the app can remove or recolour. Neighbouring zones are left untouched. This is why it starts off.
+- Windows sends a zone-maximized window back over the whole monitor after minimize and restore, and probably when the taskbar or display changes. edge-bleed puts it back in its zone, which shows as a jump.
 - The button loses its pressed look, and Notepad and classic Win32 windows still show a resize cursor on their sides and bottom while zone-maximized.
-- FancyZones sees these windows as maximized, and apps that remember being maximized reopen on the whole monitor.
+- FancyZones sees these windows as maximized, and apps that remember being maximized reopen over the whole monitor.
 - When edge-bleed quits, zone-maximized windows stay maximized in their zones.
 
-## Build and run
+## Fix screensaver
 
-```powershell
-go build -ldflags "-H=windowsgui" -o edge-bleed.exe .
-.\edge-bleed.exe
-```
+Off until you turn it on from the tray menu. The choice is remembered in `HKCU\Software\edge-bleed`.
 
-It runs in the background with a tray icon, a window outline with a blue tab strip at the top. Click the icon for its menu:
+Windows 11 sometimes stops starting the screensaver until its timeout is changed and applied again. With this on, edge-bleed checks every 30 seconds. When the screensaver is enabled, you have been idle 30 seconds past its timeout, and it has not started, edge-bleed does what fixes it by hand: it sets the screensaver timeout one minute longer and then back. If the screensaver still has not started a minute later, edge-bleed starts it directly. It does nothing while sound is playing or a full-screen window is in front, so videos are not interrupted.
 
-- **Pause** lets the pointer reach the top edge again and leaves maximize buttons alone, and **Resume** starts both again.
-- **Maximize to zone** turns zone-maximizing on or off. It starts off, because Firefox and Notepad show a dark strip on the inner sides of their zone when zone-maximized (see below).
-- **Start at sign-in** adds or removes `edge-bleed` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, pointing at this copy of the exe.
-- **Quit** exits.
+## Privacy and what it changes
 
-Only one copy runs at a time. The log is `%TEMP%\edge-bleed.log`, and `-v` adds the reason each window is skipped and every maximize-button click the hook decides on.
-
-To see the log in a console while testing, build without `-ldflags "-H=windowsgui"`, and stop it with Ctrl+C.
+- **Input.** The mouse hook sees every mouse event, as any low-level mouse hook does. It acts only on moves into the top few pixels over zoned windows, and, with Maximize to zone on, on left clicks on a zoned window's maximize button. It never sees the keyboard, and nothing leaves the computer: edge-bleed makes no network connections.
+- **Log.** `%TEMP%\edge-bleed.log`, rewritten each time edge-bleed starts. It records process names, window handles, and measurements. With `-v` it also records where maximize-button clicks landed, and with `-diag` where resize cursors showed.
+- **Settings.** **Start at sign-in** adds or removes `edge-bleed` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. **Fix screensaver** saves its choice under `HKCU\Software\edge-bleed`, and when it acts, rewrites the screensaver timeout to its current value.
+- **Other windows.** edge-bleed asks windows what is under points (`WM_NCHITTEST`) and reads their positions and the FancyZones property. Only Maximize to zone changes other windows: their maximized style and size.
 
 ## Flags
 
@@ -47,33 +91,42 @@ To see the log in a console while testing, build without `-ldflags "-H=windowsgu
 | `-apps` | every zoned window | Process names to act on, comma-separated |
 | `-max` | 48 | Deepest stop below the edge, in pixels at 100% scaling |
 | `-delay` | 150ms | Wait after a window moves before measuring it |
+| `-zonemax` | off | Start with Maximize to zone on |
 | `-dry` | off | Report where it would stop the pointer, and leave the pointer alone |
-| `-v` | off | Report why each window is skipped |
+| `-v` | off | Log why each window is skipped and every maximize-button click the hook decides on |
+| `-diag` | off | Log any resize cursor that shows near the top of a screen, with the window under it, its stop, and what the hook last decided |
 | `-any` | off | Also act on windows FancyZones has not zoned (testing) |
 | `-for` | 0 | Quit after this long (testing) |
-| `-zonemax` | off | The maximize button of a zoned window maximizes it within its zone |
-| `-diag` | off | Log any resize cursor that shows near the top of a screen, with the window under it, its stop, and what the hook last decided |
 
-## Skipped cases
-
-- Maximized and minimized windows
-- Monitors with the taskbar or an app bar at the top
-- Windows with another monitor directly above, so the pointer can still cross to it
-- Windows being dragged
-
-## How the hook decides
-
-- The hook sees where a move would put the pointer before Windows keeps it on the screen, so a quick push up arrives with y above the screen. Stops reach up past the top, and the window in front is checked on the screen's top row.
-- Windows in one zone are stacked with stops in the same place, so the hook finds the window in front first and uses its stop.
-- A stop spans the window's invisible side borders too. Along the top, the pointer skips a border in the direction it is moving.
-- The hook runs on a thread of its own. Windows skips a busy low-level hook, then removes it for good.
-
-## Test
-
-`pointer_test.go` shows small topmost test windows at the top left of the main monitor for a moment and checks where the pointer is held: for tabs in the title bar, a normal title bar, stacked windows, and side-by-side windows. One test also sends real mouse moves, including a push that overshoots the screen, and puts the pointer back. Two more click a test window's maximize button through the hook and check zone-maximize, restore, minimize and restore, and un-maximizing in place. The tests are skipped unless `EB_LIVE=1` is set. Do not use the mouse while they run.
-
-`experiments/exp-zonemax-e2e.ps1` does the same with real Firefox, Notepad, and classic windows and a test copy of edge-bleed.
+## Build from source
 
 ```powershell
-$env:EB_LIVE = "1"; go test -run TestStops .
+go build -ldflags "-H=windowsgui" -o edge-bleed.exe .
 ```
+
+Without `-ldflags "-H=windowsgui"` it runs with a console window and logs there; stop it with Ctrl+C.
+
+## Tests
+
+`go test ./...` runs the tests that need no windows. The rest are live tests, skipped unless `EB_LIVE=1` is set: they show small topmost test windows at the top left of the main monitor and check where the pointer is held, for tabs in the title bar, a normal title bar, stacked windows, and side-by-side windows. Two of them move the real pointer, one with a push that overshoots the screen and one with a click on a test window's maximize button, and then put it back. Do not use the mouse while they run.
+
+```powershell
+$env:EB_LIVE = "1"; go test ./...
+```
+
+## Repository layout
+
+- `main.go`: window events, measuring, and stops.
+- `pointer.go`: the mouse hook.
+- `zonemax.go`: Maximize to zone.
+- `screensaver.go`: Fix screensaver.
+- `tray.go`: the tray icon, menu, and Start at sign-in.
+- `diag.go`: the `-diag` log.
+- `experiments/`: PowerShell scripts and [FINDINGS.md](experiments/FINDINGS.md) from the experiments behind Maximize to zone. The scripts open throwaway windows and some move the pointer.
+- `upstream/`: a draft patch that builds the pointer stop into FancyZones itself, against PowerToys commit 10a727d. It has never been compiled.
+
+## Licence
+
+[MIT](LICENSE).
+
+edge-bleed is not affiliated with or endorsed by Microsoft. PowerToys and FancyZones are Microsoft products.

@@ -105,4 +105,11 @@ edge-bleed now overhangs only the sides on a screen edge with no other monitor b
 
 ## Scripts
 
-`exp.ps1` holds the shared helpers. `exp-border.ps1` and `compose.ps1` capture corners, `exp-corner.ps1` checks the DWM settings stick, `exp-max.ps1` and `exp-max2.ps1` measure zone-maximizing, `exp-visual.ps1` captures it and tests clicks and dragging, `exp-drag.ps1` drags with real mouse moves, `exp-buttons.ps1` finds the caption buttons, `exp-flyout.ps1` lists the windows stacked at a maximize button while the pointer rests on it, and `exp-zonemax-e2e.ps1` clicks real maximize and restore buttons with a test copy of edge-bleed running. Build the classic window first with `go build -ldflags "-H=windowsgui" -o classicwin.exe .` in `classicwin`. The scripts open throwaway windows and briefly move the pointer.
+`exp.ps1` holds the shared helpers. `exp-border.ps1` and `compose.ps1` capture corners, `exp-corner.ps1` checks the DWM settings stick, `exp-max.ps1` and `exp-max2.ps1` measure zone-maximizing, `exp-visual.ps1` captures it and tests clicks and dragging, `exp-drag.ps1` drags with real mouse moves, `exp-buttons.ps1` finds the caption buttons, `exp-flyout.ps1` lists the windows stacked at a maximize button while the pointer rests on it, and `exp-zonemax-e2e.ps1` clicks real maximize and restore buttons with a test copy of edge-bleed running. Build the classic window first with `go build -ldflags "-H=windowsgui" -o classicwin.exe .` in `classicwin`.
+
+Before running them:
+
+- They open throwaway Firefox, Notepad, and classic windows, and close them when done. Firefox and Notepad must be installed.
+- They place test windows in a zone from x 400 to 1400 and y 0 to 700 on the primary monitor, so it needs to be at least 1500 by 900 pixels with the taskbar not at the top.
+- `exp-visual.ps1`, `exp-drag.ps1`, and `exp-zonemax-e2e.ps1` move and click the real pointer, and put it back. Do not use the mouse while they run.
+- The capture scripts read the screen, which Windows refuses while the session is locked.
