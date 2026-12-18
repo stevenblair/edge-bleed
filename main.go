@@ -140,7 +140,7 @@ var (
 	optDry     = flag.Bool("dry", false, "measure and report, but leave the pointer alone")
 	optAny     = flag.Bool("any", false, "act on windows FancyZones has not zoned too (testing)")
 	optVerbose = flag.Bool("v", false, "report why each window is skipped")
-	optFor     = flag.Duration("for", 0, "quit after this long (testing), 0 runs until quit from the tray")
+	optFor     = flag.Duration("for", 0, "exit after this long (testing), 0 runs until Exit in the tray menu")
 	optZoneMax = flag.Bool("zonemax", false, "the maximize button of a zoned window maximizes it within its zone")
 
 	apps    = map[string]bool{}

@@ -49,19 +49,28 @@ const (
 	nimAdd        = 0
 	nimModify     = 1
 	nimDelete     = 2
+	nimSetVersion = 4
 	nifMessage    = 0x1
 	nifIcon       = 0x2
 	nifTip        = 0x4
+	nifShowTip    = 0x80
+	iconVersion4  = 4 // NOTIFYICON_VERSION_4
 	wmNull        = 0x0000
+	wmSettingChg  = 0x001A
+	wmContextMenu = 0x007B
+	wmDpiChanged  = 0x02E0
 	wmLButtonUp   = 0x0202
-	wmRButtonUp   = 0x0205
+	ninSelect     = 0x0400     // a click on the icon
+	ninKeySelect  = 0x0401     // Enter or Space on the icon
 	wmTray        = 0x8000 + 1 // WM_APP + 1
 	mfString      = 0x0000
 	mfChecked     = 0x0008
 	mfSeparator   = 0x0800
+	tpmRightAlign = 0x0008
 	tpmRightBtn   = 0x0002
 	tpmReturnCmd  = 0x0100
 	smCxSmIcon    = 49
+	smMenuDropAln = 40 // SM_MENUDROPALIGNMENT: menus open leftwards
 	hkeyCurUser   = 0x80000001
 	keyQueryValue = 0x0001
 	keySetValue   = 0x0002
@@ -69,7 +78,7 @@ const (
 
 	cmdPause       = 1
 	cmdStartup     = 2
-	cmdQuit        = 3
+	cmdExit        = 3
 	cmdZoneMax     = 4
 	cmdScreensaver = 5
 
@@ -136,6 +145,7 @@ var (
 	trayWnd           uintptr
 	trayIcon          uintptr
 	msgTaskbarCreated uintptr
+	menuOpen          bool
 	trayProcCallback  = syscall.NewCallback(trayProc)
 )
 
@@ -163,11 +173,32 @@ func createTray() error {
 	}
 	tc := utf16("TaskbarCreated")
 	msgTaskbarCreated, _, _ = pRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(&tc[0])))
+	applyMenuTheme()
 	trayIcon = makeIcon()
-	if !notifyIcon(nimAdd) {
+	if !addIcon() {
 		return errors.New("Shell_NotifyIcon failed")
 	}
 	return nil
+}
+
+// addIcon adds the icon and asks for the current way of reporting clicks and
+// keys (version 4), which tells keyboard use apart and gives the point to
+// open the menu at.
+func addIcon() bool {
+	if !notifyIcon(nimAdd) {
+		return false
+	}
+	nid := notifyIconData{CbSize: uint32(unsafe.Sizeof(notifyIconData{})), Wnd: trayWnd, ID: 1, Version: iconVersion4}
+	pShellNotifyIconW.Call(nimSetVersion, uintptr(unsafe.Pointer(&nid)))
+	return true
+}
+
+// refreshIcon redraws the icon, for a new colour mode or display scaling.
+func refreshIcon() {
+	old := trayIcon
+	trayIcon = makeIcon()
+	notifyIcon(nimModify)
+	pDestroyIcon.Call(old)
 }
 
 func removeTray() {
@@ -185,13 +216,13 @@ func notifyIcon(op uintptr) bool {
 		CbSize:          uint32(unsafe.Sizeof(notifyIconData{})),
 		Wnd:             trayWnd,
 		ID:              1,
-		Flags:           nifMessage | nifIcon | nifTip,
+		Flags:           nifMessage | nifIcon | nifTip | nifShowTip,
 		CallbackMessage: wmTray,
 		Icon:            trayIcon,
 	}
 	tip := "edge-bleed"
 	if paused {
-		tip = "edge-bleed (paused)"
+		tip = "edge-bleed, paused"
 	}
 	copy(nid.Tip[:len(nid.Tip)-1], utf16(tip))
 	r, _, _ := pShellNotifyIconW.Call(op, uintptr(unsafe.Pointer(&nid)))
@@ -201,50 +232,64 @@ func notifyIcon(op uintptr) bool {
 func trayProc(hwnd, message, wParam, lParam uintptr) uintptr {
 	switch {
 	case uint32(message) == wmTray:
+		// Version 4: the event is in the low word of lParam, and wParam holds
+		// the point to open the menu at, which for the keyboard is the icon.
 		switch uint32(lParam) & 0xFFFF {
-		case wmLButtonUp, wmRButtonUp:
-			showMenu()
+		case wmContextMenu, ninSelect, ninKeySelect:
+			x, y := int32(int16(wParam&0xFFFF)), int32(int16(wParam>>16&0xFFFF))
+			showMenu(x, y)
 		}
 		return 0
 	case msgTaskbarCreated != 0 && uint32(message) == uint32(msgTaskbarCreated):
-		notifyIcon(nimAdd)
+		addIcon() // Explorer restarted
 		return 0
+	case uint32(message) == wmSettingChg && isColorSetChange(lParam):
+		applyMenuTheme()
+		refreshIcon()
+	case uint32(message) == wmDpiChanged:
+		refreshIcon()
 	}
 	r, _, _ := pDefWindowProcW.Call(hwnd, message, wParam, lParam)
 	return r
 }
 
-func showMenu() {
+// showMenu opens the menu at (x, y), the point Windows gives for the icon.
+// It follows the conventions for notification-area menus: the program's window
+// comes to the front first, so a click elsewhere or Esc closes the menu, and
+// the menu opens leftwards where the system says menus should.
+func showMenu(x, y int32) {
+	if menuOpen {
+		return // Enter can report the same key twice
+	}
+	menuOpen = true
+	defer func() { menuOpen = false }()
+
 	m, _, _ := pCreatePopupMenu.Call()
 	defer pDestroyMenu.Call(m)
-	pause := "Pause"
+	pause := "&Pause"
 	if paused {
-		pause = "Resume"
+		pause = "&Resume"
+	}
+	check := func(on bool) uintptr {
+		if on {
+			return mfString | mfChecked
+		}
+		return mfString
 	}
 	appendMenu(m, mfString, cmdPause, pause)
-	zoneMaxFlags := uintptr(mfString)
-	if zoneMaxOn.Load() {
-		zoneMaxFlags |= mfChecked
-	}
-	appendMenu(m, zoneMaxFlags, cmdZoneMax, "Maximize to zone")
-	ssFlags := uintptr(mfString)
-	if screensaverFixOn.Load() {
-		ssFlags |= mfChecked
-	}
-	appendMenu(m, ssFlags, cmdScreensaver, "Fix screensaver")
-	startFlags := uintptr(mfString)
-	if startupEnabled() {
-		startFlags |= mfChecked
-	}
-	appendMenu(m, startFlags, cmdStartup, "Start at sign-in")
 	appendMenu(m, mfSeparator, 0, "")
-	appendMenu(m, mfString, cmdQuit, "Quit")
+	appendMenu(m, check(zoneMaxOn.Load()), cmdZoneMax, "&Maximize to zone")
+	appendMenu(m, check(screensaverFixOn.Load()), cmdScreensaver, "Fix &screensaver")
+	appendMenu(m, check(startupEnabled()), cmdStartup, "Start at sign-&in")
+	appendMenu(m, mfSeparator, 0, "")
+	appendMenu(m, mfString, cmdExit, "E&xit")
 
-	var pt struct{ X, Y int32 }
-	pGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
-	// The menu only closes on a click elsewhere if its window is in front.
+	flags := uintptr(tpmRightBtn | tpmReturnCmd)
+	if r, _, _ := pGetSystemMetrics.Call(smMenuDropAln); r != 0 {
+		flags |= tpmRightAlign
+	}
 	pSetForegroundWindow.Call(trayWnd)
-	cmd, _, _ := pTrackPopupMenu.Call(m, tpmRightBtn|tpmReturnCmd, uintptr(pt.X), uintptr(pt.Y), 0, trayWnd, 0)
+	cmd, _, _ := pTrackPopupMenu.Call(m, flags, uintptr(x), uintptr(y), 0, trayWnd, 0)
 	pPostMessageW.Call(trayWnd, wmNull, 0, 0)
 
 	switch cmd {
@@ -256,7 +301,7 @@ func showMenu() {
 		setZoneMax(!zoneMaxOn.Load())
 	case cmdScreensaver:
 		setScreensaverFix(!screensaverFixOn.Load())
-	case cmdQuit:
+	case cmdExit:
 		pPostQuitMessage.Call(0)
 	}
 }
@@ -337,9 +382,10 @@ func exePath() string {
 }
 
 // makeIcon draws the tray icon: a window outline whose tab strip, in blue,
-// runs right up to the top edge.
+// runs right up to the top edge. The outline is dark on a light taskbar and
+// light on a dark one, and the size suits the display's scaling.
 func makeIcon() uintptr {
-	n, _, _ := pGetSystemMetrics.Call(smCxSmIcon)
+	n, _, _ := pGetSystemMetricsForDpi.Call(smCxSmIcon, uintptr(dpiOf(trayWnd)))
 	size := int(n)
 	if size <= 0 {
 		size = 16
@@ -352,11 +398,25 @@ func makeIcon() uintptr {
 	if color == 0 || bits == nil {
 		return 0
 	}
-	px := unsafe.Slice((*uint32)(bits), size*size)
-	const (
-		accent  = 0xFF4C9AFF
-		outline = 0xFFC8C8C8
-	)
+	copy(unsafe.Slice((*uint32)(bits), size*size), iconPixels(size, windowsUsesLightTheme()))
+	rowBytes := (size + 15) / 16 * 2
+	mask := make([]byte, rowBytes*size)
+	hm, _, _ := pCreateBitmap.Call(uintptr(size), uintptr(size), 1, 1, uintptr(unsafe.Pointer(&mask[0])))
+	ii := iconInfo{FIcon: 1, HbmMask: hm, HbmColor: color}
+	icon, _, _ := pCreateIconIndirect.Call(uintptr(unsafe.Pointer(&ii)))
+	pDeleteObject.Call(hm)
+	pDeleteObject.Call(color)
+	return icon
+}
+
+// iconPixels draws the icon as ARGB pixels: a window outline, dark for a light
+// taskbar and light for a dark one, with a blue tab strip along its top.
+func iconPixels(size int, light bool) []uint32 {
+	accent, outline := uint32(0xFF4C9AFF), uint32(0xFFC8C8C8)
+	if light {
+		accent, outline = 0xFF1A73E8, 0xFF505050
+	}
+	px := make([]uint32, size*size)
 	bar := max(size/4, 3)
 	stroke := max(size/16, 1)
 	left, right, bottom := stroke-1, size-stroke, size-stroke
@@ -373,14 +433,7 @@ func makeIcon() uintptr {
 			px[y*size+x] = c
 		}
 	}
-	rowBytes := (size + 15) / 16 * 2
-	mask := make([]byte, rowBytes*size)
-	hm, _, _ := pCreateBitmap.Call(uintptr(size), uintptr(size), 1, 1, uintptr(unsafe.Pointer(&mask[0])))
-	ii := iconInfo{FIcon: 1, HbmMask: hm, HbmColor: color}
-	icon, _, _ := pCreateIconIndirect.Call(uintptr(unsafe.Pointer(&ii)))
-	pDeleteObject.Call(hm)
-	pDeleteObject.Call(color)
-	return icon
+	return px
 }
 
 // setZoneMax turns maximize to zone on or off. Windows already zone-maximized

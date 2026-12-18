@@ -27,13 +27,13 @@ The release builds are not code-signed. Because edge-bleed watches the mouse wit
 
 ## Using it
 
-edge-bleed runs in the background with a tray icon, a window outline with a blue tab strip at the top. Click the icon for its menu:
+edge-bleed runs in the background with a tray icon, a window outline with a blue tab strip at the top. Click or right-click the icon for its menu, or reach it from the keyboard: Win+B moves to the notification area, then Enter or Shift+F10 opens the menu. The icon and menu follow Windows' light or dark mode, the one the taskbar uses, and change as soon as you switch it.
 
 - **Pause** lets the pointer reach the top edge again and leaves maximize buttons alone. **Resume** starts both again.
 - **Maximize to zone** (off when edge-bleed starts) makes the maximize button of a zoned window maximize it within its zone. See [Maximize to zone](#maximize-to-zone).
 - **Fix screensaver** (off until you turn it on, then remembered) works around Windows 11 sometimes not starting the screensaver. See [Fix screensaver](#fix-screensaver).
 - **Start at sign-in** starts this copy of edge-bleed when you sign in to Windows.
-- **Quit** exits.
+- **Exit** stops edge-bleed.
 
 Only one copy runs at a time.
 
@@ -71,7 +71,7 @@ Known limits, from [experiments/FINDINGS.md](experiments/FINDINGS.md):
 - Windows sends a zone-maximized window back over the whole monitor after minimize and restore, and probably when the taskbar or display changes. edge-bleed puts it back in its zone, which shows as a jump.
 - The button loses its pressed look, and Notepad and classic Win32 windows still show a resize cursor on their sides and bottom while zone-maximized.
 - FancyZones sees these windows as maximized, and apps that remember being maximized reopen over the whole monitor.
-- When edge-bleed quits, zone-maximized windows stay maximized in their zones.
+- When edge-bleed exits, zone-maximized windows stay maximized in their zones.
 
 ## Fix screensaver
 
@@ -98,7 +98,7 @@ Windows 11 sometimes stops starting the screensaver until its timeout is changed
 | `-v` | off | Log why each window is skipped and every maximize-button click the hook decides on |
 | `-diag` | off | Log any resize cursor that shows near the top of a screen, with the window under it, its stop, and what the hook last decided |
 | `-any` | off | Also act on windows FancyZones has not zoned (testing) |
-| `-for` | 0 | Quit after this long (testing) |
+| `-for` | 0 | Exit after this long (testing) |
 
 ## Build from source
 
@@ -123,6 +123,7 @@ $env:EB_LIVE = "1"; go test ./...
 - `zonemax.go`: Maximize to zone.
 - `screensaver.go`: Fix screensaver.
 - `tray.go`: the tray icon, menu, and Start at sign-in.
+- `theme.go`: light and dark mode for the tray icon and menu. Windows has no documented way to give a program's menus the dark look, so it uses the two undocumented `uxtheme.dll` functions that Windows' own apps use, and leaves menus light where they are missing.
 - `diag.go`: the `-diag` log.
 - `docs/`: the demo GIF, recorded with a fresh Firefox profile and a test copy of edge-bleed.
 - `experiments/`: PowerShell scripts and [FINDINGS.md](experiments/FINDINGS.md) from the experiments behind Maximize to zone. The scripts open throwaway windows and some move the pointer.
