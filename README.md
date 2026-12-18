@@ -2,6 +2,8 @@
 
 Makes the top edge of the screen reach the tabs of windows snapped with [PowerToys FancyZones](https://learn.microsoft.com/windows/powertoys/fancyzones), the way it does for a maximized window.
 
+![A Firefox window at the top of the screen. Without edge-bleed, pushing the pointer to the top edge lands on the resize border. With edge-bleed, the same push stops on the tab row, and clicking there switches tabs.](docs/demo.gif)
+
 ## Why
 
 On a maximized window you can throw the pointer at the top of the screen and land on a tab: the screen edge stops the pointer for you, so the tabs are an easy target ([Fitts's law](https://en.wikipedia.org/wiki/Fitts%27s_law)). On an ultrawide monitor you rarely maximize. You split the screen into zones with FancyZones instead, and a window in a zone is an ordinary restored window. Its top few pixels are a resize border, and browsers add an empty strip above their tabs, so the same throw lands on a resize cursor.
