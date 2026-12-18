@@ -124,6 +124,7 @@ $env:EB_LIVE = "1"; go test ./...
 - `screensaver.go`: Fix screensaver.
 - `tray.go`: the tray icon, menu, and Start at sign-in.
 - `diag.go`: the `-diag` log.
+- `docs/`: the demo GIF, recorded with a fresh Firefox profile and a test copy of edge-bleed.
 - `experiments/`: PowerShell scripts and [FINDINGS.md](experiments/FINDINGS.md) from the experiments behind Maximize to zone. The scripts open throwaway windows and some move the pointer.
 - `upstream/`: a draft patch that builds the pointer stop into FancyZones itself, against PowerToys commit 10a727d. It has never been compiled.
 
