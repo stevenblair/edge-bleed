@@ -25,8 +25,9 @@ type mxSim struct {
 	missed  []uint16 // presses Options+ has not answered yet
 	live    bool     // Options+ answers keys itself
 	windows map[uint16]int
-	native  int // presses that did what is printed on the key
-	down    int // keys down, as Windows sees them
+	unbound []uint16 // keys left at their default in Options+, so never set
+	native  int      // presses that did what is printed on the key
+	down    int      // keys down, as Windows sees them
 }
 
 type mxAck struct {
@@ -112,7 +113,7 @@ func (s *mxSim) run(length time.Duration, optionsPlus bool, replayed int, at fun
 				if ms == 1700+i*120 {
 					s.optionsSets(cid, false)
 				}
-				if ms == 3630+i*80 {
+				if ms == 3630+i*80 && !slices.Contains(s.unbound, cid) {
 					s.optionsSets(cid, true)
 				}
 			}
@@ -197,6 +198,36 @@ func TestMxWakeWithoutOptions(t *testing.T) {
 	}
 }
 
+// TestMxWakeUnboundKeys checks keys left at their default in Options+ go back
+// to the keyboard soon after it finishes, and the others stay with Options+.
+func TestMxWakeUnboundKeys(t *testing.T) {
+	for n := 1; n <= len(mxKeys); n++ {
+		for _, lost := range []bool{true, false} {
+			s := newMxSim(t)
+			for _, k := range mxKeys[:n] {
+				s.unbound = append(s.unbound, k.cid)
+			}
+			s.run(12*time.Second, true, 5, func(ms int) {
+				if ms == 0 {
+					s.w.lost = lost
+				}
+				if ms == 6800 && n < len(mxKeys) && s.w.active {
+					t.Errorf("%d unbound: window still open at %dms", n, ms)
+				}
+			})
+			for i, k := range mxKeys {
+				if s.flags[k.cid] != (i >= n) {
+					t.Errorf("%d unbound, lost %v: flag of %#x is %v", n, lost, k.cid, s.flags[k.cid])
+				}
+			}
+			s.press(mxKeys[0].cid, false)
+			if s.native != 1 {
+				t.Errorf("%d unbound, lost %v: an unbound key does nothing", n, lost)
+			}
+		}
+	}
+}
+
 // TestMxWakeAgain checks a key held through a second wake is let go of.
 func TestMxWakeAgain(t *testing.T) {
 	s := newMxSim(t)
@@ -238,7 +269,7 @@ func TestMxFindKeyboard(t *testing.T) {
 	if slices.Contains([]byte{r.reprog, r.status}, 0) {
 		t.Fatal("a feature was not found")
 	}
-	// Set a flag again that is on already, to check the keyboard takes it.
+	// Clear a flag that is on and set it again, to check the keyboard takes both.
 	cid := mxKeys[0].cid
 	req := make([]byte, 20)
 	copy(req, []byte{0x11, r.dev, r.reprog, 0x20 | mxSoftwareID, byte(cid >> 8), byte(cid)})
@@ -246,17 +277,13 @@ func TestMxFindKeyboard(t *testing.T) {
 	if err != nil || m == nil || m[6]&1 == 0 {
 		t.Skipf("the flag is not on: % x, %v", m, err)
 	}
-	r.divert(cid, true)
-	for end := time.Now().Add(time.Second); time.Now().Before(end); {
-		m, _ := r.next(20 * time.Millisecond)
-		if m != nil && m[1] == r.dev && m[2] == r.reprog && m[3] == 0x30|mxSoftwareID {
-			if m[5] != byte(cid) || m[6] != 3 {
-				t.Errorf("answer % x", m)
-			}
-			return
+	for _, on := range []bool{false, true} {
+		r.divert(cid, on)
+		m, err := r.ask(r.long, req, func(m []byte) bool { return m[1] == r.dev && m[2] == r.reprog && m[3] == 0x20|mxSoftwareID })
+		if err != nil || m == nil || m[6]&1 != 0 != on {
+			t.Errorf("flag to %v: % x, %v", on, m, err)
 		}
 	}
-	t.Error("no answer to setting a flag")
 }
 
 // TestMxHook checks a key sent from here gets through, one copy of it from

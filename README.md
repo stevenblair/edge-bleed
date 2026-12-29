@@ -90,7 +90,7 @@ With this on, edge-bleed sets those flags as soon as the keyboard is back, puts 
 
 Limits:
 
-- It covers F1 to F6, F11, and F12, and expects each to be bound to its own F-key in Options+. If yours are bound to something else, leave it off or edit `mxKeys` in `mxkeys.go`.
+- It covers F1 to F6, F11, and F12, and expects each to be bound to its own F-key in Options+. If yours are bound to something else, leave it off or edit `mxKeys` in `mxkeys.go`. One left at its default in Options+ acts as an F-key for the first six or seven seconds after a wake, then does its default again.
 - It needs an MX Keys (the first model) on a Unifying receiver, and Logi Options+ running. Tested with Options+ 3.10. It does nothing over Bluetooth or a Logi Bolt receiver.
 - A press in the first few tenths of a second, before the keyboard has its flags back, can still do what is printed on the key.
 - Windows does not let it send keys to a program running as administrator.

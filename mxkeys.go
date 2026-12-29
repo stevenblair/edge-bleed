@@ -59,8 +59,9 @@ const (
 	mxSoftwareID    = 0x0D // marks our requests, so replies can be told from Options+'s
 	mxFeatReprog    = 0x1B04
 	mxFeatStatus    = 0x1D4B
-	mxWindow        = 10 * time.Second       // give up waiting for Options+ after this
-	mxQuiet         = 500 * time.Millisecond // Options+ has finished once it is quiet this long
+	mxWindow        = 10 * time.Second        // give up waiting for Options+ after this
+	mxQuiet         = 500 * time.Millisecond  // Options+ has finished once it is quiet this long
+	mxQuietPartial  = 1500 * time.Millisecond // the same, when it has left some keys alone
 	mxHookTail      = 1500 * time.Millisecond
 	mxReplyTimeout  = 120 * time.Millisecond
 	mxTag           = 0x4D584B57 // marks the keys sent from here
@@ -262,8 +263,12 @@ func (w *mxWake) tick(now time.Time) bool {
 			set++
 		}
 	}
+	quiet := mxQuiet
+	if set < len(mxKeys) {
+		quiet = mxQuietPartial
+	}
 	// Not during a press, so that Options+'s copy of the last one is matched.
-	settled := set == len(mxKeys) && now.Sub(w.lastOther) > mxQuiet &&
+	settled := set > 0 && now.Sub(w.lastOther) > quiet &&
 		len(w.held) == 0 && now.Sub(w.lastPress) > 100*time.Millisecond
 	if !settled && now.Sub(w.start) <= mxWindow {
 		return false
@@ -273,13 +278,18 @@ func (w *mxWake) tick(now time.Time) bool {
 	if settled {
 		logf("MX Keys woke, Options+ took over after %.1fs: %d presses sent, %d repeats blocked, %d dropped by Options+",
 			now.Sub(w.start).Seconds(), w.presses, blocked, dropped)
-		return true
+	} else {
+		logf("MX Keys woke, but Options+ did not take over within %s: %d presses sent", mxWindow, w.presses)
 	}
-	logf("MX Keys woke, but Options+ did not take over within %s: %d presses sent", mxWindow, w.presses)
-	if w.lost && set == 0 {
-		// Nothing will answer the keys, so give them back to the keyboard.
-		for _, k := range mxKeys {
+	// Give back to the keyboard any key Options+ has not taken, such as one
+	// reset to its default there. Nothing would answer it otherwise. If
+	// Options+ did nothing at all with a key and the keyboard had not lost its
+	// flags, the flag is still Options+'s own.
+	for _, k := range mxKeys {
+		if on, seen := w.set[k.cid]; !on && (seen || w.lost) {
+			w.letGo(k.cid)
 			w.divert(k.cid, false)
+			verbosef("MX Keys: key %#x is not Options+'s, given back", k.cid)
 		}
 	}
 	return true
