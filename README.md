@@ -32,6 +32,7 @@ edge-bleed runs in the background with a tray icon, a window outline with a blue
 - **Pause** lets the pointer reach the top edge again and leaves maximize buttons alone. **Resume** starts both again.
 - **Maximize to zone** (off when edge-bleed starts) makes the maximize button of a zoned window maximize it within its zone. See [Maximize to zone](#maximize-to-zone).
 - **Fix screensaver** (off until you turn it on, then remembered) works around Windows 11 sometimes not starting the screensaver. See [Fix screensaver](#fix-screensaver).
+- **Fix MX Keys after sleep** (off until you turn it on, then remembered) keeps F-key bindings from Logi Options+ working in the first seconds after a Logitech MX Keys wakes. See [Fix MX Keys after sleep](#fix-mx-keys-after-sleep).
 - **Start at sign-in** starts this copy of edge-bleed when you sign in to Windows.
 - **Exit** stops edge-bleed.
 
@@ -79,11 +80,27 @@ Off until you turn it on from the tray menu. The choice is remembered in `HKCU\S
 
 Windows 11 sometimes stops starting the screensaver until its timeout is changed and applied again. With this on, edge-bleed checks every 30 seconds. When the screensaver is enabled, you have been idle 30 seconds past its timeout, and it has not started, edge-bleed does what fixes it by hand: it sets the screensaver timeout one minute longer and then back. If the screensaver still has not started a minute later, edge-bleed starts it directly. It does nothing while sound is playing or a full-screen window is in front, so videos are not interrupted.
 
+## Fix MX Keys after sleep
+
+Off until you turn it on from the tray menu. The choice is remembered in `HKCU\Software\edge-bleed`.
+
+When a Logitech MX Keys wakes, Logi Options+ takes about five seconds to give its keys back their custom bindings. Until then they do what is printed on them, so F6 dims the backlight even if you have bound it to F6. The bindings depend on a temporary flag for each key that the keyboard forgets when it sleeps, and Options+ clears them all once more part way through setting them again.
+
+With this on, edge-bleed sets those flags as soon as the keyboard is back, puts back any that Options+ clears, and sends the F-key itself until Options+ takes over. Options+ then replays the last few presses it missed, and edge-bleed blocks those copies. Outside those seconds it only listens for the next wake. It changes no Options+ settings and stores nothing in the keyboard.
+
+Limits:
+
+- It covers F1 to F6, F11, and F12, and expects each to be bound to its own F-key in Options+. If yours are bound to something else, leave it off or edit `mxKeys` in `mxkeys.go`.
+- It needs an MX Keys (the first model) on a Unifying receiver, and Logi Options+ running. Tested with Options+ 3.10. It does nothing over Bluetooth or a Logi Bolt receiver.
+- A press in the first few tenths of a second, before the keyboard has its flags back, can still do what is printed on the key.
+- Windows does not let it send keys to a program running as administrator.
+
 ## Privacy and what it changes
 
-- **Input.** The mouse hook sees every mouse event, as any low-level mouse hook does. It acts only on moves into the top few pixels over zoned windows, and, with Maximize to zone on, on left clicks on a zoned window's maximize button. It never sees the keyboard, and nothing leaves the computer: edge-bleed makes no network connections.
+- **Input.** The mouse hook sees every mouse event, as any low-level mouse hook does. It acts only on moves into the top few pixels over zoned windows, and, with Maximize to zone on, on left clicks on a zoned window's maximize button. Nothing leaves the computer: edge-bleed makes no network connections.
+- **Keyboard.** Never seen, unless **Fix MX Keys after sleep** is on. Then edge-bleed reads the Unifying receiver's control messages, which report only the keys Options+ has taken over, and for a few seconds after each wake a keyboard hook looks for F-keys sent by other software. The log gets a count of presses, not which keys.
 - **Log.** `%TEMP%\edge-bleed.log`, rewritten each time edge-bleed starts. It records process names, window handles, and measurements. With `-v` it also records where maximize-button clicks landed, and with `-diag` where resize cursors showed.
-- **Settings.** **Start at sign-in** adds or removes `edge-bleed` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. **Fix screensaver** saves its choice under `HKCU\Software\edge-bleed`, and when it acts, rewrites the screensaver timeout to its current value.
+- **Settings.** **Start at sign-in** adds or removes `edge-bleed` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. **Fix screensaver** and **Fix MX Keys after sleep** save their choices under `HKCU\Software\edge-bleed`. When Fix screensaver acts, it rewrites the screensaver timeout to its current value.
 - **Other windows.** edge-bleed asks windows what is under points (`WM_NCHITTEST`) and reads their positions and the FancyZones property. Only Maximize to zone changes other windows: their maximized style and size.
 
 ## Flags
@@ -112,7 +129,7 @@ The app icon comes from `rsrc_windows_amd64.syso`, a compiled Windows resource t
 
 ## Tests
 
-`go test ./...` runs the tests that need no windows. The rest are live tests, skipped unless `EB_LIVE=1` is set: they show small topmost test windows at the top left of the main monitor and check where the pointer is held, for tabs in the title bar, a normal title bar, stacked windows, and side-by-side windows. Two of them move the real pointer, one with a push that overshoots the screen and one with a click on a test window's maximize button, and then put it back. Do not use the mouse while they run.
+`go test ./...` runs the tests that need no windows. The rest are live tests, skipped unless `EB_LIVE=1` is set: they show small topmost test windows at the top left of the main monitor and check where the pointer is held, for tabs in the title bar, a normal title bar, stacked windows, and side-by-side windows. Two more need an MX Keys or send F24, and leave everything as it was. Two of the window tests move the real pointer, one with a push that overshoots the screen and one with a click on a test window's maximize button, and then put it back. Do not use the mouse while they run.
 
 ```powershell
 $env:EB_LIVE = "1"; go test ./...
@@ -124,6 +141,7 @@ $env:EB_LIVE = "1"; go test ./...
 - `pointer.go`: the mouse hook.
 - `zonemax.go`: Maximize to zone.
 - `screensaver.go`: Fix screensaver.
+- `mxkeys.go`: Fix MX Keys after sleep.
 - `tray.go`: the tray icon, menu, and Start at sign-in.
 - `theme.go`: light and dark mode for the tray icon and menu. Windows has no documented way to give a program's menus the dark look, so it uses the two undocumented `uxtheme.dll` functions that Windows' own apps use, and leaves menus light where they are missing.
 - `diag.go`: the `-diag` log.

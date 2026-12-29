@@ -240,6 +240,9 @@ func main() {
 	}
 	logf("edge-bleed started (%s), acting on %s.", mode, which)
 	startDiag()
+	if !*optDry && *optFor == 0 {
+		startMxKeys()
+	}
 
 	if *optFor > 0 {
 		time.AfterFunc(*optFor, func() { pPostThreadMessageW.Call(mainThread, wmQuit, 0, 0) })
@@ -265,6 +268,7 @@ func main() {
 		pUnhookWinEvent.Call(h)
 	}
 	removeMouseHook()
+	stopMxKeys()
 	releaseZoneMaxed()
 	removeTray()
 	close(done)
