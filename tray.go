@@ -82,6 +82,7 @@ const (
 	cmdZoneMax     = 4
 	cmdScreensaver = 5
 	cmdMxKeys      = 6
+	cmdDarkTitle   = 7
 	cmdMxMaster    = 8
 
 	runKey   = `Software\Microsoft\Windows\CurrentVersion\Run`
@@ -248,6 +249,7 @@ func trayProc(hwnd, message, wParam, lParam uintptr) uintptr {
 	case uint32(message) == wmSettingChg && isColorSetChange(lParam):
 		applyMenuTheme()
 		refreshIcon()
+		applyDarkTitles()
 	case uint32(message) == wmDpiChanged:
 		refreshIcon()
 	}
@@ -284,6 +286,7 @@ func showMenu(x, y int32) {
 	appendMenu(m, check(screensaverFixOn.Load()), cmdScreensaver, "Fix &screensaver")
 	appendMenu(m, check(mxKeyboard.on.Load()), cmdMxKeys, "Fix MX &Keys after sleep")
 	appendMenu(m, check(mxMouse.on.Load()), cmdMxMaster, "Fix MX Mas&ter after sleep")
+	appendMenu(m, check(darkTitleOn), cmdDarkTitle, "&Dark title bar for Plex")
 	appendMenu(m, check(startupEnabled()), cmdStartup, "Start at sign-&in")
 	appendMenu(m, mfSeparator, 0, "")
 	appendMenu(m, mfString, cmdExit, "E&xit")
@@ -309,6 +312,8 @@ func showMenu(x, y int32) {
 		mxKeyboard.setFix(!mxKeyboard.on.Load())
 	case cmdMxMaster:
 		mxMouse.setFix(!mxMouse.on.Load())
+	case cmdDarkTitle:
+		setDarkTitle(!darkTitleOn)
 	case cmdExit:
 		pPostQuitMessage.Call(0)
 	}

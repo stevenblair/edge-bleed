@@ -46,8 +46,16 @@ func init() {
 }
 
 // windowsUsesLightTheme reports Windows' own colour mode, as the taskbar shows
-// it. EB_THEME=light or EB_THEME=dark overrides it, for testing.
-func windowsUsesLightTheme() bool {
+// it.
+func windowsUsesLightTheme() bool { return usesLightTheme("SystemUsesLightTheme") }
+
+// appsUseLightTheme reports the colour mode for apps, which can differ from
+// Windows' own.
+func appsUseLightTheme() bool { return usesLightTheme("AppsUseLightTheme") }
+
+// usesLightTheme reads one of the two colour modes. EB_THEME=light or
+// EB_THEME=dark overrides both, for testing.
+func usesLightTheme(value string) bool {
 	switch os.Getenv("EB_THEME") {
 	case "light":
 		return true
@@ -60,7 +68,7 @@ func windowsUsesLightTheme() bool {
 		return true
 	}
 	defer syscall.RegCloseKey(key)
-	name := utf16("SystemUsesLightTheme")
+	name := utf16(value)
 	var v, typ uint32
 	size := uint32(4)
 	if syscall.RegQueryValueEx(key, &name[0], nil, &typ, (*byte)(unsafe.Pointer(&v)), &size) != nil || typ != syscall.REG_DWORD {

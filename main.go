@@ -72,6 +72,7 @@ var (
 const (
 	eventSystemMoveSizeStart  = 0x000A
 	eventSystemMoveSizeEnd    = 0x000B
+	eventObjectCreate         = 0x8000
 	eventObjectShow           = 0x8002
 	eventObjectHide           = 0x8003
 	eventObjectLocationChange = 0x800B
@@ -211,6 +212,7 @@ func main() {
 	var hooks []uintptr
 	for _, r := range [][2]uintptr{
 		{eventSystemMoveSizeStart, eventSystemMoveSizeEnd},
+		{eventObjectCreate, eventObjectCreate},
 		{eventObjectShow, eventObjectHide},
 		{eventObjectLocationChange, eventObjectLocationChange},
 	} {
@@ -249,6 +251,7 @@ func main() {
 	}
 
 	queueAll()
+	applyDarkTitles()
 
 	var m msg
 	for {
@@ -292,7 +295,14 @@ func onWinEvent(_, event, hwnd, idObject, idChild, _, _ uintptr) uintptr {
 	case eventSystemMoveSizeEnd:
 		delete(moving, hwnd)
 		queue(hwnd, *optDelay)
+	case eventObjectCreate:
+		if darkTitleOn {
+			applyDarkTitle(hwnd) // before its first frame, or Windows fades it from white
+		}
 	case eventObjectShow, eventObjectHide, eventObjectLocationChange:
+		if darkTitleOn && uint32(event) == eventObjectShow {
+			applyDarkTitle(hwnd) // in case it was missed when created
+		}
 		if _, zm := zoneMaxed[hwnd]; zm {
 			// At once: a restored window must lose its region before it
 			// shows clipped, and one sent back to the whole monitor
@@ -318,6 +328,9 @@ func onTimer(_, _, _, _ uintptr) uintptr {
 	for h, due := range pending {
 		if now.After(due) {
 			delete(pending, h)
+			if darkTitleOn {
+				applyDarkTitle(h) // again, in case the app has changed it back
+			}
 			process(h)
 		}
 	}

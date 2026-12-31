@@ -34,6 +34,7 @@ edge-bleed runs in the background with a tray icon, a window outline with a blue
 - **Fix screensaver** (off until you turn it on, then remembered) works around Windows 11 sometimes not starting the screensaver. See [Fix screensaver](#fix-screensaver).
 - **Fix MX Keys after sleep** (off until you turn it on, then remembered) keeps F-key bindings from Logi Options+ working in the first seconds after a Logitech MX Keys wakes. See [Fix MX Keys after sleep](#fix-mx-keys-after-sleep).
 - **Fix MX Master after sleep** (off until you turn it on, then remembered) does the same for the gesture button of an MX Master 3 bound to play/pause. See [Fix MX Master after sleep](#fix-mx-master-after-sleep).
+- **Dark title bar for Plex** (off until you turn it on, then remembered) gives the Plex app the dark title bar it does not ask Windows for. See [Dark title bar for Plex](#dark-title-bar-for-plex).
 - **Start at sign-in** starts this copy of edge-bleed when you sign in to Windows.
 - **Exit** stops edge-bleed.
 
@@ -102,13 +103,21 @@ Off until you turn it on from the tray menu. The choice is remembered in `HKCU\S
 
 The MX Master 3 mouse has the same gap, of about a second and a half, and the fix works the same way. It covers only the gesture button, and expects it to be bound to play/pause in Options+. If yours does something else, leave this off or edit `mxMouse` in `mxkeys.go`. The other limits above apply too.
 
+## Dark title bar for Plex
+
+Off until you turn it on from the tray menu. The choice is remembered in `HKCU\Software\edge-bleed`.
+
+The Plex app for Windows is dark, but keeps a white title bar when Windows is in dark mode, because it never asks for a dark one. With this on, edge-bleed asks for it, with the window attribute an app would set itself (`DWMWA_USE_IMMERSIVE_DARK_MODE`). It does so as soon as Plex creates its main window, and checks again whenever the window moves or changes size. The title bar follows the colour mode for apps, so it is light in light mode, and changes when you switch.
+
+If edge-bleed is a few milliseconds late, Windows fades the title bar from white, which shows as a short flash. When edge-bleed exits, open Plex windows keep the title bar they have. Turning the option off gives them the light one back. To cover another app with the same problem, add its process name and the class of its main window to `darkTitleApps` in `darktitle.go`.
+
 ## Privacy and what it changes
 
 - **Input.** The mouse hook sees every mouse event, as any low-level mouse hook does. It acts only on moves into the top few pixels over zoned windows, and, with Maximize to zone on, on left clicks on a zoned window's maximize button. Nothing leaves the computer: edge-bleed makes no network connections.
 - **Keyboard.** Never seen, unless **Fix MX Keys after sleep** or **Fix MX Master after sleep** is on. Then edge-bleed reads the Unifying receiver's control messages, which report only the keys Options+ has taken over, and for a few seconds after each wake a keyboard hook looks for F-keys and play/pause sent by other software. The log gets a count of presses, not which keys.
 - **Log.** `%TEMP%\edge-bleed.log`, rewritten each time edge-bleed starts. It records process names, window handles, and measurements. With `-v` it also records where maximize-button clicks landed, and with `-diag` where resize cursors showed.
-- **Settings.** **Start at sign-in** adds or removes `edge-bleed` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. **Fix screensaver** and the two MX fixes save their choices under `HKCU\Software\edge-bleed`. When Fix screensaver acts, it rewrites the screensaver timeout to its current value.
-- **Other windows.** edge-bleed asks windows what is under points (`WM_NCHITTEST`) and reads their positions and the FancyZones property. Only Maximize to zone changes other windows: their maximized style and size.
+- **Settings.** **Start at sign-in** adds or removes `edge-bleed` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. **Fix screensaver**, the two MX fixes, and **Dark title bar for Plex** save their choices under `HKCU\Software\edge-bleed`. When Fix screensaver acts, it rewrites the screensaver timeout to its current value.
+- **Other windows.** edge-bleed asks windows what is under points (`WM_NCHITTEST`) and reads their positions and the FancyZones property. Only two options change other windows: Maximize to zone, their maximized style and size, and Dark title bar for Plex, the colour of Plex's title bar.
 
 ## Flags
 
@@ -149,6 +158,7 @@ $env:EB_LIVE = "1"; go test ./...
 - `zonemax.go`: Maximize to zone.
 - `screensaver.go`: Fix screensaver.
 - `mxkeys.go`: Fix MX Keys after sleep and Fix MX Master after sleep.
+- `darktitle.go`: Dark title bar for Plex.
 - `tray.go`: the tray icon, menu, and Start at sign-in.
 - `theme.go`: light and dark mode for the tray icon and menu. Windows has no documented way to give a program's menus the dark look, so it uses the two undocumented `uxtheme.dll` functions that Windows' own apps use, and leaves menus light where they are missing.
 - `diag.go`: the `-diag` log.
