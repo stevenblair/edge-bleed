@@ -10,14 +10,28 @@ import (
 	"unsafe"
 )
 
-// mxOrder is the order Options+ goes through its flags, as recorded.
-var mxOrder = []uint16{0x0A, 0x6E, 0x6F, 0xBF, 0xC7, 0xC8, 0xE0, 0xE1, 0xE2, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0xEA}
+// mxPlan is what Options+ does after a wake, in ms, as recorded with version
+// 3.10: it goes through its flags in order, clearing them all and then setting
+// them again. On the keyboard it ignores the keys until it is done, and then
+// replays the last few presses in one go.
+type mxPlan struct {
+	order               []uint16
+	clearAt, clearEvery int
+	setAt, setEvery     int
+	doneAt              int
+}
 
-// mxSim plays a wake as recorded from an MX Keys and Options+ 3.10: Options+
-// clears every flag from 1.7s, sets them again from 3.6s, ignores the keys
-// until it is done at about 4.9s, then replays the last few presses in one go.
+var (
+	mxKeyboardPlan = &mxPlan{
+		[]uint16{0x0A, 0x6E, 0x6F, 0xBF, 0xC7, 0xC8, 0xE0, 0xE1, 0xE2, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0xEA},
+		1700, 120, 3630, 80, 4980}
+	mxMousePlan = &mxPlan{[]uint16{0x53, 0x56, 0xC3, 0xC4}, 780, 50, 1315, 25, 1515}
+)
+
+// mxSim plays a wake.
 type mxSim struct {
 	t       *testing.T
+	plan    *mxPlan
 	w       *mxWake
 	now     time.Time
 	flags   map[uint16]bool
@@ -36,9 +50,11 @@ type mxAck struct {
 	on  bool
 }
 
-func newMxSim(t *testing.T) *mxSim {
-	s := &mxSim{t: t, now: time.Unix(1000, 0), flags: map[uint16]bool{}, windows: map[uint16]int{}}
-	s.w = &mxWake{guard: &mxGuard{},
+func newMxSim(t *testing.T) *mxSim { return newMxSimOf(t, mxKeyboard, mxKeyboardPlan) }
+
+func newMxSimOf(t *testing.T, d *mxDevice, plan *mxPlan) *mxSim {
+	s := &mxSim{t: t, plan: plan, now: time.Unix(1000, 0), flags: map[uint16]bool{}, windows: map[uint16]int{}}
+	s.w = &mxWake{mxDevice: &mxDevice{name: d.name, keys: d.keys},
 		divert: func(cid uint16, on bool) { s.acks = append(s.acks, mxAck{s.now.Add(40 * time.Millisecond), cid, on}) },
 		key:    s.toWindows,
 	}
@@ -87,7 +103,7 @@ func (s *mxSim) press(cid uint16, up bool) {
 		m[4], m[5] = byte(cid>>8), byte(cid)
 	}
 	s.w.report(m, s.now)
-	vk, _ := mxKeyFor(cid)
+	vk, _ := s.w.keyFor(cid)
 	switch {
 	case s.live:
 		s.fromOptions(vk, up)
@@ -109,15 +125,15 @@ func (s *mxSim) run(length time.Duration, optionsPlus bool, replayed int, at fun
 			s.w.report(mxReply(mxSoftwareID, a.cid, a.on), s.now)
 		}
 		if optionsPlus {
-			for i, cid := range mxOrder {
-				if ms == 1700+i*120 {
+			for i, cid := range s.plan.order {
+				if ms == s.plan.clearAt+i*s.plan.clearEvery {
 					s.optionsSets(cid, false)
 				}
-				if ms == 3630+i*80 && !slices.Contains(s.unbound, cid) {
+				if ms == s.plan.setAt+i*s.plan.setEvery && !slices.Contains(s.unbound, cid) {
 					s.optionsSets(cid, true)
 				}
 			}
-			if ms == 4980 {
+			if ms == s.plan.doneAt {
 				s.live = true
 				for _, vk := range s.missed[max(0, len(s.missed)-replayed):] {
 					s.fromOptions(vk, false)
@@ -133,7 +149,7 @@ func (s *mxSim) run(length time.Duration, optionsPlus bool, replayed int, at fun
 // TestMxWake checks that every press from just after a wake until well after
 // Options+ takes over reaches Windows once, whatever it replays.
 func TestMxWake(t *testing.T) {
-	for _, k := range mxKeys {
+	for _, k := range mxKeyboard.keys {
 		for _, replayed := range []int{0, 1, 5, 7, 100} {
 			for _, gap := range []int{200, 230, 330, 700} {
 				s := newMxSim(t)
@@ -164,6 +180,63 @@ func TestMxWake(t *testing.T) {
 	}
 }
 
+// TestMxWakeMouse is the same for the mouse's gesture button.
+func TestMxWakeMouse(t *testing.T) {
+	for _, replayed := range []int{0, 1, 2, 100} {
+		for _, gap := range []int{200, 230, 330, 700} {
+			for first := 100; first < 400; first += 35 {
+				s := newMxSimOf(t, mxMouse, mxMousePlan)
+				want := 0
+				s.run(6*time.Second, true, replayed, func(ms int) {
+					if ms < first || ms > 5500 {
+						return
+					}
+					switch (ms - first) % gap {
+					case 0:
+						s.press(0xC3, false)
+						want++
+					case gap / 10 * 5:
+						s.press(0xC3, true)
+					}
+				})
+				if got := s.windows[0xB3]; got+s.native != want || s.native > 1 {
+					t.Errorf("%d replayed, from %dms every %dms: %d presses, %d reached Windows, %d did the built-in thing",
+						replayed, first, gap, want, got, s.native)
+				}
+				if s.w.active {
+					t.Errorf("from %dms every %dms: window still open", first, gap)
+				}
+			}
+		}
+	}
+}
+
+// TestMxDevices checks no two devices share a bound key, which would mix up
+// their copies, and that a device ignores messages for the other, or for
+// itself while it is turned off, except to note its slot.
+func TestMxDevices(t *testing.T) {
+	seen := map[uint16]bool{}
+	for _, d := range mxDevices {
+		for _, k := range d.keys {
+			if seen[k.vk] {
+				t.Errorf("%s: key %#x is covered twice", d.name, k.vk)
+			}
+			seen[k.vk] = true
+		}
+	}
+	mouse := &mxSlot{mxWake: mxWake{mxDevice: &mxDevice{model: mxMouse.model, keys: mxMouse.keys}}}
+	keyboard := &mxSlot{mxWake: mxWake{mxDevice: &mxDevice{model: mxKeyboard.model, keys: mxKeyboard.keys}}}
+	notice := []byte{0x10, 4, 0x41, 0x04, 0xB2, 0x82, 0x40} // as recorded from the mouse
+	for _, s := range []*mxSlot{mouse, keyboard} {
+		if woke, err := s.handle(nil, notice, time.Now()); woke || err != nil {
+			t.Errorf("model %#x: woke %v, %v", s.model, woke, err)
+		}
+	}
+	if mouse.slot != 4 || keyboard.slot != 0 {
+		t.Errorf("mouse in slot %d and keyboard in %d, want 4 and 0", mouse.slot, keyboard.slot)
+	}
+}
+
 // TestMxWakeCoversKeysQuickly checks the flags are all set in under half a
 // second, and are set again after Options+ clears them.
 func TestMxWakeCoversKeysQuickly(t *testing.T) {
@@ -172,7 +245,7 @@ func TestMxWakeCoversKeysQuickly(t *testing.T) {
 		if ms != 450 && ms != 3600 {
 			return
 		}
-		for _, k := range mxKeys {
+		for _, k := range mxKeyboard.keys {
 			if !s.flags[k.cid] {
 				t.Errorf("at %dms the flag of %#x is off", ms, k.cid)
 			}
@@ -190,7 +263,7 @@ func TestMxWakeWithoutOptions(t *testing.T) {
 				s.w.lost = lost
 			}
 		})
-		for _, k := range mxKeys {
+		for _, k := range mxKeyboard.keys {
 			if s.flags[k.cid] == lost {
 				t.Errorf("lost %v: flag of %#x is %v", lost, k.cid, s.flags[k.cid])
 			}
@@ -201,26 +274,26 @@ func TestMxWakeWithoutOptions(t *testing.T) {
 // TestMxWakeUnboundKeys checks keys left at their default in Options+ go back
 // to the keyboard soon after it finishes, and the others stay with Options+.
 func TestMxWakeUnboundKeys(t *testing.T) {
-	for n := 1; n <= len(mxKeys); n++ {
+	for n := 1; n <= len(mxKeyboard.keys); n++ {
 		for _, lost := range []bool{true, false} {
 			s := newMxSim(t)
-			for _, k := range mxKeys[:n] {
+			for _, k := range mxKeyboard.keys[:n] {
 				s.unbound = append(s.unbound, k.cid)
 			}
 			s.run(12*time.Second, true, 5, func(ms int) {
 				if ms == 0 {
 					s.w.lost = lost
 				}
-				if ms == 6800 && n < len(mxKeys) && s.w.active {
+				if ms == 6800 && n < len(mxKeyboard.keys) && s.w.active {
 					t.Errorf("%d unbound: window still open at %dms", n, ms)
 				}
 			})
-			for i, k := range mxKeys {
+			for i, k := range mxKeyboard.keys {
 				if s.flags[k.cid] != (i >= n) {
 					t.Errorf("%d unbound, lost %v: flag of %#x is %v", n, lost, k.cid, s.flags[k.cid])
 				}
 			}
-			s.press(mxKeys[0].cid, false)
+			s.press(mxKeyboard.keys[0].cid, false)
 			if s.native != 1 {
 				t.Errorf("%d unbound, lost %v: an unbound key does nothing", n, lost)
 			}
@@ -248,40 +321,50 @@ func TestMxInputSize(t *testing.T) {
 	}
 }
 
-// TestMxFindKeyboard asks a real receiver where the keyboard is. It changes
-// nothing.
-func TestMxFindKeyboard(t *testing.T) {
+// TestMxFind asks a real receiver where the devices are, and clears and sets
+// again one flag on each that has it on.
+func TestMxFind(t *testing.T) {
 	if os.Getenv("EB_LIVE") == "" {
-		t.Skip("needs an MX Keys on a Unifying receiver; set EB_LIVE=1 to run")
+		t.Skip("needs an MX Keys or MX Master 3 on a Unifying receiver; set EB_LIVE=1 to run")
 	}
 	r, err := openMxReceiver()
 	if err != nil {
 		t.Skip(err)
 	}
 	defer r.close()
-	if err := r.findKeyboard(); err != nil {
+	var slots []*mxSlot
+	for _, d := range mxDevices {
+		slots = append(slots, &mxSlot{mxWake: mxWake{mxDevice: d}})
+	}
+	if err := r.find(slots); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("slot %d, key feature at %d, status at %d, Options+ running %v", r.dev, r.reprog, r.status, optionsPlusRunning())
-	if r.dev == 0 {
-		t.Skip("the keyboard is asleep")
-	}
-	if slices.Contains([]byte{r.reprog, r.status}, 0) {
-		t.Fatal("a feature was not found")
-	}
-	// Clear a flag that is on and set it again, to check the keyboard takes both.
-	cid := mxKeys[0].cid
-	req := make([]byte, 20)
-	copy(req, []byte{0x11, r.dev, r.reprog, 0x20 | mxSoftwareID, byte(cid >> 8), byte(cid)})
-	m, err := r.ask(r.long, req, func(m []byte) bool { return m[1] == r.dev && m[2] == r.reprog && m[3] == 0x20|mxSoftwareID })
-	if err != nil || m == nil || m[6]&1 == 0 {
-		t.Skipf("the flag is not on: % x, %v", m, err)
-	}
-	for _, on := range []bool{false, true} {
-		r.divert(cid, on)
-		m, err := r.ask(r.long, req, func(m []byte) bool { return m[1] == r.dev && m[2] == r.reprog && m[3] == 0x20|mxSoftwareID })
-		if err != nil || m == nil || m[6]&1 != 0 != on {
-			t.Errorf("flag to %v: % x, %v", on, m, err)
+	for _, s := range slots {
+		t.Logf("%s: slot %d, key feature at %d, status at %d", s.name, s.slot, s.reprog, s.status)
+		if s.slot == 0 {
+			continue // asleep or not there
+		}
+		cid := s.keys[0].cid
+		flag := func() bool {
+			req := make([]byte, 20)
+			copy(req, []byte{0x11, s.slot, s.reprog, 0x20 | mxSoftwareID, byte(cid >> 8), byte(cid)})
+			m, err := r.ask(r.long, req, func(m []byte) bool {
+				return m[1] == s.slot && m[2] == s.reprog && m[3] == 0x20|mxSoftwareID
+			})
+			if err != nil || m == nil {
+				t.Fatalf("%s: no answer, %v", s.name, err)
+			}
+			return m[6]&1 != 0
+		}
+		if !flag() {
+			t.Logf("%s: the flag is not on, left alone", s.name)
+			continue
+		}
+		for _, on := range []bool{false, true} {
+			r.divert(s, cid, on)
+			if flag() != on {
+				t.Errorf("%s: the flag did not go to %v", s.name, on)
+			}
 		}
 	}
 }
@@ -306,11 +389,12 @@ func TestMxHook(t *testing.T) {
 		}
 		pSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
 	}
-	mxCurrentGuard.reset()
+	mxMouse.guard.reset()
+	defer mxMouse.guard.reset()
 	h := installMxHook()
 	defer h.remove()
 	pressed()
-	mxCurrentGuard.sent(f24)
+	mxMouse.guard.sent(f24)
 	sendMxKey(f24, false)
 	sendMxKey(f24, true)
 	if !pressed() {

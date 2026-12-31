@@ -82,6 +82,7 @@ const (
 	cmdZoneMax     = 4
 	cmdScreensaver = 5
 	cmdMxKeys      = 6
+	cmdMxMaster    = 8
 
 	runKey   = `Software\Microsoft\Windows\CurrentVersion\Run`
 	runValue = "edge-bleed"
@@ -281,7 +282,8 @@ func showMenu(x, y int32) {
 	appendMenu(m, mfSeparator, 0, "")
 	appendMenu(m, check(zoneMaxOn.Load()), cmdZoneMax, "&Maximize to zone")
 	appendMenu(m, check(screensaverFixOn.Load()), cmdScreensaver, "Fix &screensaver")
-	appendMenu(m, check(mxKeysFixOn.Load()), cmdMxKeys, "Fix MX &Keys after sleep")
+	appendMenu(m, check(mxKeyboard.on.Load()), cmdMxKeys, "Fix MX &Keys after sleep")
+	appendMenu(m, check(mxMouse.on.Load()), cmdMxMaster, "Fix MX Mas&ter after sleep")
 	appendMenu(m, check(startupEnabled()), cmdStartup, "Start at sign-&in")
 	appendMenu(m, mfSeparator, 0, "")
 	appendMenu(m, mfString, cmdExit, "E&xit")
@@ -304,7 +306,9 @@ func showMenu(x, y int32) {
 	case cmdScreensaver:
 		setScreensaverFix(!screensaverFixOn.Load())
 	case cmdMxKeys:
-		setMxKeysFix(!mxKeysFixOn.Load())
+		mxKeyboard.setFix(!mxKeyboard.on.Load())
+	case cmdMxMaster:
+		mxMouse.setFix(!mxMouse.on.Load())
 	case cmdExit:
 		pPostQuitMessage.Call(0)
 	}
