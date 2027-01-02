@@ -31,6 +31,7 @@ edge-bleed runs in the background with a tray icon, a window outline with a blue
 
 - **Pause** lets the pointer reach the top edge again and leaves maximize buttons alone. **Resume** starts both again.
 - **Maximize to zone** (off when edge-bleed starts) makes the maximize button of a zoned window maximize it within its zone. See [Maximize to zone](#maximize-to-zone).
+- **Extend Start to the corner** (off until you turn it on, then remembered) makes the empty strip left of a centred Start button open Start. See [Extend Start to the corner](#extend-start-to-the-corner).
 - **Fix screensaver** (off until you turn it on, then remembered) works around Windows 11 sometimes not starting the screensaver. See [Fix screensaver](#fix-screensaver).
 - **Fix MX Keys after sleep** (off until you turn it on, then remembered) keeps F-key bindings from Logi Options+ working in the first seconds after a Logitech MX Keys wakes. See [Fix MX Keys after sleep](#fix-mx-keys-after-sleep).
 - **Fix MX Master after sleep** (off until you turn it on, then remembered) does the same for the gesture button of an MX Master 3 bound to play/pause. See [Fix MX Master after sleep](#fix-mx-master-after-sleep).
@@ -76,6 +77,17 @@ Known limits, from [experiments/FINDINGS.md](experiments/FINDINGS.md):
 - The button loses its pressed look, and Notepad and classic Win32 windows still show a resize cursor on their sides and bottom while zone-maximized.
 - FancyZones sees these windows as maximized, and apps that remember being maximized reopen over the whole monitor.
 - When edge-bleed exits, zone-maximized windows stay maximized in their zones.
+
+## Extend Start to the corner
+
+Off until you turn it on from the tray menu. The choice is remembered in `HKCU\Software\edge-bleed`.
+
+With the taskbar icons centred, the bottom left corner of the screen does nothing. With this on, a left click anywhere from the corner to the Start button opens Start, or closes it if it is open. Right-click there still opens the taskbar's menu. The strip follows the Start button as it moves, and there is none when the icons are on the left.
+
+- edge-bleed opens Start by pressing the Windows key just after the click. The Start button lights up while the pointer is in the strip. That is a small see-through window on top of the button, made to look like the button's own highlight.
+- It is greyed out while Widgets is on, as Windows puts the Widgets button in that corner. Turn Widgets off in Settings, Personalization, Taskbar.
+- It covers the taskbar on the main monitor only, and clicks with a mouse or touchpad, not touch.
+- It relies on a hidden window that Windows 11 keeps behind the Start button. If an update removes it, the option does nothing.
 
 ## Fix screensaver
 
@@ -125,10 +137,10 @@ The Plex app for Windows acts on play/pause and the other media keys even when y
 
 ## Privacy and what it changes
 
-- **Input.** The mouse hook sees every mouse event, as any low-level mouse hook does. It acts only on moves into the top few pixels over zoned windows, and, with Maximize to zone on, on left clicks on a zoned window's maximize button. Nothing leaves the computer: edge-bleed makes no network connections.
+- **Input.** The mouse hook sees every mouse event, as any low-level mouse hook does. It acts only on moves into the top few pixels over zoned windows, and, with Maximize to zone on, on left clicks on a zoned window's maximize button, and, with Extend Start to the corner on, on moves and left clicks in the empty part of the taskbar left of Start. Nothing leaves the computer: edge-bleed makes no network connections.
 - **Keyboard.** Never seen, unless **Fix MX Keys after sleep** or **Fix MX Master after sleep** is on. Then edge-bleed reads the Unifying receiver's control messages, which report only the keys Options+ has taken over, and for a few seconds after each wake a keyboard hook looks for F-keys and play/pause sent by other software. The log gets a count of presses, not which keys.
-- **Log.** `%TEMP%\edge-bleed.log`, rewritten each time edge-bleed starts. It records process names, window handles, and measurements. With `-v` it also records where maximize-button clicks landed, and with `-diag` where resize cursors showed.
-- **Settings.** **Start at sign-in** adds or removes `edge-bleed` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. **Fix screensaver**, the two MX fixes, and **Dark title bar for Plex** save their choices under `HKCU\Software\edge-bleed`. When Fix screensaver acts, it rewrites the screensaver timeout to its current value. **Block media keys in Plex** adds or deletes one file in Plex's settings folder.
+- **Log.** `%TEMP%\edge-bleed.log`, rewritten each time edge-bleed starts. It records process names, window handles, and measurements, and whether Start opened after each corner click. With `-v` it also records where maximize-button clicks landed, and with `-diag` where resize cursors showed.
+- **Settings.** **Start at sign-in** adds or removes `edge-bleed` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. **Extend Start to the corner**, **Fix screensaver**, the two MX fixes, and **Dark title bar for Plex** save their choices under `HKCU\Software\edge-bleed`. When Fix screensaver acts, it rewrites the screensaver timeout to its current value. **Block media keys in Plex** adds or deletes one file in Plex's settings folder.
 - **Other windows.** edge-bleed asks windows what is under points (`WM_NCHITTEST`) and reads their positions and the FancyZones property. Only two options change other windows: Maximize to zone, their maximized style and size, and Dark title bar for Plex, the colour of Plex's title bar.
 
 ## Flags
@@ -168,6 +180,7 @@ $env:EB_LIVE = "1"; go test ./...
 - `main.go`: window events, measuring, and stops.
 - `pointer.go`: the mouse hook.
 - `zonemax.go`: Maximize to zone.
+- `startcorner.go`: Extend Start to the corner.
 - `screensaver.go`: Fix screensaver.
 - `mxkeys.go`: Fix MX Keys after sleep and Fix MX Master after sleep.
 - `darktitle.go`: Dark title bar for Plex.

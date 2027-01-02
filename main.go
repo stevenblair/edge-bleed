@@ -244,6 +244,7 @@ func main() {
 	startDiag()
 	if !*optDry && *optFor == 0 {
 		startMxKeys()
+		startStartCorner()
 	}
 
 	if *optFor > 0 {
@@ -271,6 +272,7 @@ func main() {
 		pUnhookWinEvent.Call(h)
 	}
 	removeMouseHook()
+	stopStartCorner()
 	stopMxKeys()
 	releaseZoneMaxed()
 	removeTray()

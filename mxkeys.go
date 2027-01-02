@@ -728,7 +728,8 @@ type keyInput struct {
 	_        [8]byte
 }
 
-func sendMxKey(vk uint16, up bool) {
+// mxKeyInput is a key press or release, marked as sent from here.
+func mxKeyInput(vk uint16, up bool) keyInput {
 	scan, _, _ := pMapVirtualKeyW.Call(uintptr(vk), mapvkVkToVscEx)
 	in := keyInput{Type: inputKeyboard, Vk: vk, Scan: uint16(scan & 0xFF), Extra: mxTag}
 	if scan>>8 != 0 {
@@ -737,6 +738,11 @@ func sendMxKey(vk uint16, up bool) {
 	if up {
 		in.Flags |= keyeventfKeyUp
 	}
+	return in
+}
+
+func sendMxKey(vk uint16, up bool) {
+	in := mxKeyInput(vk, up)
 	if n, _, err := pSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in)); n != 1 {
 		logf("could not send a key: %v", err)
 	}

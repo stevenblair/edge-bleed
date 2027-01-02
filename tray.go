@@ -86,6 +86,7 @@ const (
 	cmdDarkTitle   = 7
 	cmdMxMaster    = 8
 	cmdPlexKeys    = 9
+	cmdStartCorner = 10
 
 	runKey   = `Software\Microsoft\Windows\CurrentVersion\Run`
 	runValue = "edge-bleed"
@@ -285,6 +286,11 @@ func showMenu(x, y int32) {
 	appendMenu(m, mfString, cmdPause, pause)
 	appendMenu(m, mfSeparator, 0, "")
 	appendMenu(m, check(zoneMaxOn.Load()), cmdZoneMax, "&Maximize to zone")
+	startCornerFlags := check(startCornerOn)
+	if widgetsOn() {
+		startCornerFlags |= mfGrayed
+	}
+	appendMenu(m, startCornerFlags, cmdStartCorner, "Extend Start to the &corner")
 	appendMenu(m, check(screensaverFixOn.Load()), cmdScreensaver, "Fix &screensaver")
 	appendMenu(m, check(mxKeyboard.on.Load()), cmdMxKeys, "Fix MX &Keys after sleep")
 	appendMenu(m, check(mxMouse.on.Load()), cmdMxMaster, "Fix MX Mas&ter after sleep")
@@ -326,6 +332,8 @@ func showMenu(x, y int32) {
 		setDarkTitle(!darkTitleOn)
 	case cmdPlexKeys:
 		plexMediaKeys.toggle()
+	case cmdStartCorner:
+		setStartCorner(!startCornerOn)
 	case cmdExit:
 		pPostQuitMessage.Call(0)
 	}
