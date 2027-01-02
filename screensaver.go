@@ -255,8 +255,12 @@ type guid struct {
 	Data4 [8]byte
 }
 
+// comCall calls a method of a COM object by its place in the method table. The
+// directive keeps variables whose addresses are passed from moving.
+//
+//go:uintptrescapes
 func comCall(obj unsafe.Pointer, method int, args ...uintptr) uintptr {
-	vtbl := *(**[16]uintptr)(obj)
+	vtbl := *(**[64]uintptr)(obj)
 	hr, _, _ := syscall.SyscallN(vtbl[method], append([]uintptr{uintptr(obj)}, args...)...)
 	return uintptr(uint32(hr))
 }

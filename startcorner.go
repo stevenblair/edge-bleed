@@ -16,8 +16,7 @@ package main
 //
 // The Start button is drawn inside the taskbar and has no window of its own,
 // but the taskbar keeps a hidden one, left from older versions, in the same
-// place. The highlight is a small see-through window on top of the button, as
-// nothing outside Explorer can make the button show its own.
+// place.
 
 import (
 	"runtime"
@@ -46,17 +45,11 @@ const (
 )
 
 var (
-	pFindWindowW         = user32.NewProc("FindWindowW")
-	pFindWindowExW       = user32.NewProc("FindWindowExW")
-	pShowWindow          = user32.NewProc("ShowWindow")
-	pUpdateLayeredWindow = user32.NewProc("UpdateLayeredWindow")
-	pCreateCompatibleDC  = gdi32.NewProc("CreateCompatibleDC")
-	pSelectObject        = gdi32.NewProc("SelectObject")
-	pDeleteDC            = gdi32.NewProc("DeleteDC")
+	pFindWindowW   = user32.NewProc("FindWindowW")
+	pFindWindowExW = user32.NewProc("FindWindowExW")
 
-	trayClass    = utf16("Shell_TrayWnd")
-	startClass   = utf16("Start")
-	overlayClass = utf16("edge-bleed-start")
+	trayClass  = utf16("Shell_TrayWnd")
+	startClass = utf16("Start")
 
 	startCornerOn = loadSwitch(startCornerValueName) // main thread only
 
@@ -158,13 +151,9 @@ func findStrip() (tray uintptr, strip, button rect, ok bool) {
 
 // startCorner is what the option's own thread keeps.
 type startCorner struct {
-	overlay uintptr
-	timer   uintptr
-	fast    bool // the timer is at startWatchTick
-	looks   int  // left before it slows down again
-	shown   bool
-	area    rect // the button under the highlight, as last drawn
-	click   startClick
+	light highlight
+	pace  watchPace
+	click startClick
 }
 
 // startClick follows one click. Start opens on release, like the real button,
@@ -188,9 +177,8 @@ func runStartCorner(ready, done chan struct{}) {
 	id, _, _ := pGetCurrentThreadId.Call()
 	startThread.Store(id)
 	var s startCorner
-	s.createOverlay()
+	s.light.create("Start button")
 	s.look()
-	s.setTimer(startIdleTick)
 	// Make the message queue before the hook or a stop posts to it.
 	var m msg
 	pPeekMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0, 0)
@@ -202,9 +190,7 @@ func runStartCorner(ready, done chan struct{}) {
 		if m.Hwnd == 0 {
 			switch m.Message {
 			case wmStartNear:
-				// The hook reports a move before the pointer gets there,
-				// and there may be no other, so look a few times.
-				s.looks = startWatchLook
+				s.pace.near()
 				s.look()
 				continue
 			case wmTimerMsg:
@@ -212,14 +198,14 @@ func runStartCorner(ready, done chan struct{}) {
 				continue
 			case wmStartDown:
 				s.click.press(s.look(), isStartMenu(m.WParam))
-				s.draw()
+				s.look() // draws it pressed
 				continue
 			case wmStartUp:
 				if s.click.release(s.look()) {
 					time.Sleep(startSettle)
 					openStart()
 				}
-				s.draw()
+				s.look()
 				continue
 			}
 		}
@@ -227,20 +213,8 @@ func runStartCorner(ready, done chan struct{}) {
 	}
 	startStrip.Store(nil)
 	startWatch.Store(false)
-	s.setTimer(0)
-	if s.overlay != 0 {
-		pDestroyWindow.Call(s.overlay)
-	}
-}
-
-func (s *startCorner) setTimer(ms uintptr) {
-	if s.timer != 0 {
-		pKillTimer.Call(0, s.timer)
-		s.timer = 0
-	}
-	if ms != 0 {
-		s.timer, _, _ = pSetTimer.Call(0, 0, ms, 0)
-	}
+	s.pace.stop()
+	s.light.destroy()
 }
 
 // look finds the strip, and reports whether the pointer is in it with the
@@ -257,34 +231,15 @@ func (s *startCorner) look() bool {
 	if ok && !hookPaused.Load() {
 		var p struct{ X, Y int32 }
 		pGetCursorPos.Call(uintptr(unsafe.Pointer(&p)))
-		if p.X >= strip.Left && p.X < strip.Right && p.Y >= strip.Top && p.Y < strip.Bottom {
-			at, _, _ := pWindowFromPoint.Call(uintptr(uint32(p.X)) | uintptr(uint32(p.Y))<<32)
-			root, _, _ := pGetAncestor.Call(at, gaRoot)
-			in = root == tray
+		if strip.contains(p.X, p.Y) {
+			in = windowAt(p.X, p.Y) == tray
 		}
 	}
+	startWatch.Store(s.pace.looked(in))
 	if in {
-		s.looks = startWatchLook
-	} else if s.looks > 0 {
-		s.looks--
-	}
-	if fast := s.looks > 0; fast != s.fast {
-		s.fast = fast
-		if fast {
-			s.setTimer(startWatchTick)
-		} else {
-			s.setTimer(startIdleTick)
-		}
-	}
-	startWatch.Store(s.fast)
-	if in {
-		if !s.shown || s.area != button {
-			s.area = button
-			s.show()
-		}
-	} else if s.shown {
-		s.shown = false
-		pShowWindow.Call(s.overlay, 0)
+		s.light.show(button, s.click.pressed, true)
+	} else {
+		s.light.hide()
 	}
 	return in
 }
@@ -341,105 +296,4 @@ func openStart() {
 		}
 		logf("corner click: Start did not open, %s (%s) is in front", processName(front), className(front))
 	}()
-}
-
-const (
-	wsPopup          = 0x80000000
-	overlayExStyle   = 0x00080000 | 0x00000020 | 0x08000000 | 0x00000080 | 0x00000008 // layered, click-through, never active, no taskbar button, topmost
-	ulwAlpha         = 2
-	acSrcAlpha       = 1
-	overlayMargin    = 4 // around the highlight, at 100% scaling
-	overlayRadius    = 4
-	overlayHover     = 0x17 // how strong the highlight is, out of 255
-	overlayPressed   = 0x0E
-	swpNoMoveNoSizeF = 0x0001 | 0x0002
-)
-
-func (s *startCorner) createOverlay() {
-	inst, _, _ := pGetModuleHandleW.Call(0)
-	wc := wndClassEx{CbSize: uint32(unsafe.Sizeof(wndClassEx{})), WndProc: pDefWindowProcW.Addr(), Instance: inst, ClassName: &overlayClass[0]}
-	pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc))) // fails the second time the option is turned on, as it is there already
-	s.overlay, _, _ = pCreateWindowExW.Call(overlayExStyle, uintptr(unsafe.Pointer(&overlayClass[0])), 0, wsPopup, 0, 0, 1, 1, 0, 0, inst, 0)
-	if s.overlay == 0 {
-		logf("no highlight for the Start button, could not make its window")
-	}
-}
-
-// show draws the highlight over the button and puts it in front.
-func (s *startCorner) show() {
-	if s.overlay == 0 {
-		return
-	}
-	s.paint()
-	pShowWindow.Call(s.overlay, 4) // SW_SHOWNOACTIVATE
-	pSetWindowPos.Call(s.overlay, ^uintptr(0), 0, 0, 0, 0, swpNoMoveNoSizeF|swpNoActivateFlg)
-	s.shown = true
-}
-
-// draw brings the highlight up to date with the button being held, and back
-// in front of the taskbar, which comes forward when it is clicked.
-func (s *startCorner) draw() {
-	if s.shown {
-		s.show()
-	}
-}
-
-func (s *startCorner) paint() {
-	w, h := s.area.Right-s.area.Left, s.area.Bottom-s.area.Top
-	alpha := uint32(overlayHover)
-	if s.click.pressed {
-		alpha = overlayPressed
-	}
-	white := uint32(255)
-	if windowsUsesLightTheme() {
-		white = 0
-	}
-	pix := highlightPixels(int(w), int(h), int(scale(overlayMargin, dpiOf(s.overlay))), int(scale(overlayRadius, dpiOf(s.overlay))), alpha, white)
-
-	dc, _, _ := pCreateCompatibleDC.Call(0)
-	defer pDeleteDC.Call(dc)
-	bi := bitmapInfoHeader{Size: uint32(unsafe.Sizeof(bitmapInfoHeader{})), Width: w, Height: -h, Planes: 1, BitCount: 32}
-	var bits unsafe.Pointer
-	bmp, _, _ := pCreateDIBSection.Call(dc, uintptr(unsafe.Pointer(&bi)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
-	if bmp == 0 {
-		return
-	}
-	defer pDeleteObject.Call(bmp)
-	copy(unsafe.Slice((*uint32)(bits), len(pix)), pix)
-	old, _, _ := pSelectObject.Call(dc, bmp)
-	defer pSelectObject.Call(dc, old)
-	at := struct{ X, Y int32 }{s.area.Left, s.area.Top}
-	size := struct{ W, H int32 }{w, h}
-	var from struct{ X, Y int32 }
-	blend := [4]byte{0, 0, 255, acSrcAlpha}
-	pUpdateLayeredWindow.Call(s.overlay, 0, uintptr(unsafe.Pointer(&at)), uintptr(unsafe.Pointer(&size)), dc,
-		uintptr(unsafe.Pointer(&from)), 0, uintptr(unsafe.Pointer(&blend)), ulwAlpha)
-}
-
-// highlightPixels draws a square with rounded corners in the middle of a
-// button, in premultiplied BGRA. white is 255 for a light highlight, 0 for a
-// dark one.
-func highlightPixels(w, h, margin, radius int, alpha, white uint32) []uint32 {
-	pix := make([]uint32, w*h)
-	side := h - 2*margin
-	left := (w - side) / 2
-	const sub = 4 // samples each way per pixel, for smooth corners
-	for y := margin; y < margin+side; y++ {
-		for x := max(left, 0); x < min(left+side, w); x++ {
-			n := uint32(0)
-			for i := 0; i < sub*sub; i++ {
-				// In units of 1/(2*sub) pixel from the nearest edges.
-				px, py := (x-left)*2*sub+2*(i%sub)+1, (y-margin)*2*sub+2*(i/sub)+1
-				px, py = min(px, side*2*sub-px), min(py, side*2*sub-py)
-				r := radius * 2 * sub
-				if px >= r || py >= r || (r-px)*(r-px)+(r-py)*(r-py) <= r*r {
-					n++
-				}
-			}
-			a := (alpha*n + sub*sub/2) / (sub * sub)
-			c := a * white / 255
-			pix[y*w+x] = a<<24 | c<<16 | c<<8 | c
-		}
-	}
-	return pix
 }

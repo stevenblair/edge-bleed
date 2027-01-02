@@ -158,6 +158,9 @@ func onMouse(nCode, wParam uintptr, ms *mouseHookStruct) uintptr {
 	}
 	if int32(nCode) >= 0 {
 		startCornerMouse(uint32(wParam), ms.Pt.X, ms.Pt.Y)
+		if clockCornerMouse(uint32(wParam), ms.Pt.X, ms.Pt.Y) {
+			return 1
+		}
 	}
 	if int32(nCode) >= 0 && uint32(wParam) == wmMouseMove && !hookPaused.Load() {
 		hs := currentStops.Load()

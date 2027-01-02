@@ -72,32 +72,6 @@ func TestStartClick(t *testing.T) {
 	}
 }
 
-func TestHighlightPixels(t *testing.T) {
-	const w, h, margin, radius = 45, 48, 4, 4
-	pix := highlightPixels(w, h, margin, radius, 0x20, 255)
-	at := func(x, y int) uint32 { return pix[y*w+x] }
-	if got := at(w/2, h/2); got != 0x20202020 {
-		t.Errorf("middle %#x, want 0x20202020", got)
-	}
-	if at(w/2, margin-1) != 0 || at(w/2, h-margin) != 0 || at(0, h/2) != 0 {
-		t.Error("the highlight reaches past its margin")
-	}
-	left := (w - (h - 2*margin)) / 2
-	if c := at(left, margin) >> 24; c >= 0x20 {
-		t.Errorf("corner alpha %#x, want it rounded off", c)
-	}
-	for y := 0; y < h; y++ {
-		for x := 0; x < w/2; x++ {
-			if x+left < w && at(left+x, y) != at(left+(h-2*margin)-1-x, y) {
-				t.Fatalf("not symmetrical at %d,%d", x, y)
-			}
-		}
-	}
-	if got := highlightPixels(w, h, margin, radius, 0x20, 0)[h/2*w+w/2]; got != 0x20000000 {
-		t.Errorf("dark highlight %#x, want 0x20000000", got)
-	}
-}
-
 // TestStartCornerThread starts and stops the real thread against the real
 // taskbar, twice, without clicking or moving the pointer.
 func TestStartCornerThread(t *testing.T) {

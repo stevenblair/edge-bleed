@@ -245,6 +245,7 @@ func main() {
 	if !*optDry && *optFor == 0 {
 		startMxKeys()
 		startStartCorner()
+		startClockCorner()
 	}
 
 	if *optFor > 0 {
@@ -272,6 +273,7 @@ func main() {
 		pUnhookWinEvent.Call(h)
 	}
 	removeMouseHook()
+	stopClockCorner()
 	stopStartCorner()
 	stopMxKeys()
 	releaseZoneMaxed()

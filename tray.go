@@ -87,6 +87,7 @@ const (
 	cmdMxMaster    = 8
 	cmdPlexKeys    = 9
 	cmdStartCorner = 10
+	cmdClockCorner = 11
 
 	runKey   = `Software\Microsoft\Windows\CurrentVersion\Run`
 	runValue = "edge-bleed"
@@ -291,6 +292,7 @@ func showMenu(x, y int32) {
 		startCornerFlags |= mfGrayed
 	}
 	appendMenu(m, startCornerFlags, cmdStartCorner, "Extend Start to the &corner")
+	appendMenu(m, check(clockCornerOn), cmdClockCorner, "Extend the c&lock to the corner")
 	appendMenu(m, check(screensaverFixOn.Load()), cmdScreensaver, "Fix &screensaver")
 	appendMenu(m, check(mxKeyboard.on.Load()), cmdMxKeys, "Fix MX &Keys after sleep")
 	appendMenu(m, check(mxMouse.on.Load()), cmdMxMaster, "Fix MX Mas&ter after sleep")
@@ -334,6 +336,8 @@ func showMenu(x, y int32) {
 		plexMediaKeys.toggle()
 	case cmdStartCorner:
 		setStartCorner(!startCornerOn)
+	case cmdClockCorner:
+		setClockCorner(!clockCornerOn)
 	case cmdExit:
 		pPostQuitMessage.Call(0)
 	}
