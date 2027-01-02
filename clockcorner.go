@@ -5,14 +5,13 @@ package main
 // Extends the clock to the corner. The clock, which opens the calendar and
 // notifications, stops a few pixels short of the right end of the taskbar. The
 // rest is the Show desktop button, or nothing when that is turned off, so a
-// click thrown into the corner of the screen misses. With this on, a left
-// click there opens the calendar and notifications.
+// click thrown into the corner of the screen misses. With this on, the pointer
+// stops on the clock when it is pushed into the corner, as it does on tabs at
+// the top of the screen. The clock itself then lights up and takes the click.
 //
-// The mouse hook keeps these clicks from the taskbar, so that Show desktop, or
-// a clock that does reach that far, cannot act on them as well. The hook may
-// not wait for other programs, so a thread of its own finds out beforehand
-// whether the taskbar is what shows in the corner. That thread also lights up
-// the button next to the corner, and presses Win+N once the click is over.
+// The mouse hook may not wait for other programs, so a thread of its own finds
+// out beforehand where the clock ends, and whether the taskbar is what shows
+// in the corner.
 
 import (
 	"runtime"
@@ -24,19 +23,22 @@ import (
 
 const (
 	clockCornerValueName = "ClockCorner"
-	vkN                  = 0x4E
 
-	wmClockNear = 0x8000 + 6 // WM_APP + 6 on, posted by the hook
-	wmClockDown = 0x8000 + 7
-	wmClockUp   = 0x8000 + 8
+	wmClockNear = 0x8000 + 6 // WM_APP + 6, posted by the hook
 
-	clockCornerWidth = 12  // of the part that takes clicks, at 100% scaling
-	clockNearWidth   = 300 // how close the pointer comes before looking often
+	clockNearWidth = 300 // how close the pointer comes before looking often, at 100% scaling
+	clockGap       = 8   // between the last button and the end, if it cannot be asked
+	clockInset     = 2   // pixels inside the button where the pointer stops
 
-	clockButtonAge = 500 * time.Millisecond // before asking again where the button is
+	clockButtonAge = 500 * time.Millisecond // before asking again where the button ends
+
+	vkLbutton = 0x01
+	vkRbutton = 0x02
 )
 
 var (
+	pGetAsyncKeyState = user32.NewProc("GetAsyncKeyState")
+
 	clockCornerOn = loadSwitch(clockCornerValueName) // main thread only
 
 	// Read by the hook thread. clockAreas is nil while the option is off.
@@ -44,22 +46,26 @@ var (
 	clockThread atomic.Uintptr
 	clockWatch  atomic.Bool // looking often, so there is no need to report moves
 
-	clockPressed bool // hook thread only: this press was kept from the taskbar
-	clockDone    chan struct{}
+	clockDone chan struct{}
 )
 
 // clockArea is the corner as last seen.
 type clockArea struct {
-	corner  rect
-	near    rect // no limit to the right or below, see nearStrip
-	showing bool // the taskbar is there, not under a full-screen window
+	tray  rect
+	nearX int32 // from here on the pointer is near
+	stopX int32 // the furthest right it may go over the taskbar
+	holds bool  // the taskbar shows there, and no monitor is to the right
+	below bool  // a monitor is below, which the pointer may still cross to
 }
 
-func clockAreaOf(tray rect, dpi int32) clockArea {
-	return clockArea{
-		corner: rect{max(tray.Left, tray.Right-scale(clockCornerWidth, dpi)), tray.Top, tray.Right, tray.Bottom},
-		near:   rect{tray.Right - scale(clockNearWidth, dpi), tray.Top, 1 << 30, 1 << 30},
+// hold returns where to put the pointer instead of (x, y), if that is past the
+// stop. The hook sees where a move would go before Windows keeps it on the
+// screen, so a push into the corner is aimed past it.
+func (a *clockArea) hold(x, y int32) (int32, int32, bool) {
+	if !a.holds || x <= a.stopX || y < a.tray.Top || y >= a.tray.Bottom && a.below {
+		return 0, 0, false
 	}
+	return a.stopX, min(y, a.tray.Bottom-1), true
 }
 
 func (r rect) contains(x, y int32) bool {
@@ -97,43 +103,39 @@ func stopClockCorner() {
 	clockDone = nil
 }
 
-// clockCornerMouse is the hook's part. It reports whether to keep the event
-// from the taskbar. A release is kept only if its press was.
-func clockCornerMouse(message uint32, x, y int32) (eat bool) {
-	if message == wmLButtonUp && clockPressed {
-		clockPressed = false
-		pPostThreadMessageW.Call(clockThread.Load(), wmClockUp, 0, 0)
-		return true
-	}
+// clockCornerMove is the hook's part, for each mouse move. It reports whether
+// it put the pointer somewhere else, and the move is to be dropped.
+func clockCornerMove(x, y int32) bool {
 	a := clockAreas.Load()
-	if a == nil || hookPaused.Load() || !a.near.contains(x, y) {
+	if a == nil || x < a.nearX || y < a.tray.Top || hookPaused.Load() {
 		return false
 	}
-	switch message {
-	case wmMouseMove:
-		if clockWatch.CompareAndSwap(false, true) {
-			pPostThreadMessageW.Call(clockThread.Load(), wmClockNear, 0, 0)
-		}
-	case wmLButtonDown:
-		var p struct{ X, Y int32 }
-		pGetCursorPos.Call(uintptr(unsafe.Pointer(&p)))
-		if a.showing && a.corner.contains(p.X, p.Y) {
-			clockPressed = true
-			pPostThreadMessageW.Call(clockThread.Load(), wmClockDown, 0, 0)
-			return true
-		}
+	if clockWatch.CompareAndSwap(false, true) {
+		pPostThreadMessageW.Call(clockThread.Load(), wmClockNear, 0, 0)
 	}
-	return false
+	nx, ny, ok := a.hold(x, y)
+	if !ok || dragging() {
+		return false
+	}
+	pSetCursorPos.Call(uintptr(nx), uintptr(ny))
+	return true
+}
+
+// dragging reports whether a mouse button is down, either one as they may be
+// swapped. A window dragged to the corner has to get all the way there to snap.
+func dragging() bool {
+	l, _, _ := pGetAsyncKeyState.Call(vkLbutton)
+	r, _, _ := pGetAsyncKeyState.Call(vkRbutton)
+	return (l|r)&0x8000 != 0
 }
 
 // clockCorner is what the option's own thread keeps.
 type clockCorner struct {
-	light   highlight
-	ui      trayButtons
-	pace    watchPace
-	pressed bool
-	button  rect
-	asked   time.Time // when button was found
+	ui    trayButtons
+	pace  watchPace
+	end   int32     // where the last button ends, from the end of the taskbar
+	asked time.Time // when that was found
+	said  clockArea // as last logged
 }
 
 func runClockCorner(ready, done chan struct{}) {
@@ -143,9 +145,8 @@ func runClockCorner(ready, done chan struct{}) {
 	id, _, _ := pGetCurrentThreadId.Call()
 	clockThread.Store(id)
 	var c clockCorner
-	c.light.create("clock")
 	c.ui.open()
-	c.look()
+	c.look(true)
 	var m msg
 	pPeekMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0, 0) // makes the message queue
 	close(ready)
@@ -160,58 +161,60 @@ func runClockCorner(ready, done chan struct{}) {
 		switch m.Message {
 		case wmClockNear:
 			c.pace.near()
-			c.look()
+			c.look(true)
 		case wmTimerMsg:
-			c.look()
-		case wmClockDown:
-			c.pressed = true
-			c.look()
-		case wmClockUp:
-			c.pressed = false
-			if c.look() { // released outside, it is a cancelled click
-				time.Sleep(startSettle)
-				openNotifications()
-			}
+			c.look(false)
 		}
 	}
 	clockAreas.Store(nil)
 	clockWatch.Store(false)
 	c.pace.stop()
-	c.light.destroy()
 	c.ui.close()
 }
 
-// look notes where the corner is and whether the taskbar shows there, and
-// reports whether the pointer is in it. It shows or hides the highlight to
-// match.
-func (c *clockCorner) look() bool {
-	in := false
+// look notes where the corner is and what shows there. It asks where the
+// button ends only when the pointer comes near, as that takes Explorer a while.
+func (c *clockCorner) look(near bool) {
 	tray, _, _ := pFindWindowW.Call(uintptr(unsafe.Pointer(&trayClass[0])), 0)
 	if tray == 0 {
 		clockAreas.Store(nil)
-	} else {
-		a := clockAreaOf(windowRect(tray), dpiOf(tray))
-		a.showing = windowAt(a.corner.Right-1, a.corner.Bottom-1) == tray
-		clockAreas.Store(&a)
-		var p struct{ X, Y int32 }
-		pGetCursorPos.Call(uintptr(unsafe.Pointer(&p)))
-		in = a.showing && !hookPaused.Load() && a.corner.contains(p.X, p.Y)
+		clockWatch.Store(c.pace.looked(false))
+		return
 	}
-	clockWatch.Store(c.pace.looked(in))
-	if !in {
-		c.light.hide()
-		return false
-	}
-	if time.Since(c.asked) > clockButtonAge {
-		c.button, _ = c.ui.last(tray)
+	tr, dpi := windowRect(tray), dpiOf(tray)
+	if near && time.Since(c.asked) > clockButtonAge {
+		if b, ok := c.ui.last(tray); ok {
+			c.end = tr.Right - b.Right
+		} else {
+			c.end = scale(clockGap, dpi)
+		}
 		c.asked = time.Now()
 	}
-	if c.button.Right > c.button.Left {
-		c.light.show(c.button, c.pressed, false)
-	} else {
-		c.light.hide()
+	a := clockArea{
+		tray:  tr,
+		nearX: tr.Right - scale(clockNearWidth, dpi),
+		stopX: tr.Right - c.end - clockInset,
+		holds: windowAt(tr.Right-1, tr.Bottom-1) == tray && !monitorAt(tr.Right, tr.Bottom-1),
+		below: monitorAt(tr.Right-1, tr.Bottom),
 	}
-	return true
+	clockAreas.Store(&a)
+	if said := (clockArea{tray: a.tray, stopX: a.stopX}); said != c.said {
+		c.said = said
+		logf("clock corner: pointer stops %dpx from the right edge", a.tray.Right-1-a.stopX)
+	}
+	// A pointer that got past before this was known goes back to the clock.
+	var p struct{ X, Y int32 }
+	pGetCursorPos.Call(uintptr(unsafe.Pointer(&p)))
+	if nx, ny, ok := a.hold(p.X, p.Y); ok && !hookPaused.Load() && !dragging() {
+		pSetCursorPos.Call(uintptr(nx), uintptr(ny))
+	}
+	clockWatch.Store(c.pace.looked(a.holds && p.X >= a.nearX && p.Y >= tr.Top))
+}
+
+func monitorAt(x, y int32) bool {
+	r := rect{x, y, x + 1, y + 1}
+	m, _, _ := pMonitorFromRect.Call(uintptr(unsafe.Pointer(&r)), monitorDefaultToNull)
+	return m != 0
 }
 
 // windowAt returns the top-level window that gets a click at a point. It can
@@ -222,31 +225,9 @@ func windowAt(x, y int32) uintptr {
 	return root
 }
 
-// openNotifications presses Win+N, which also closes them if they are open.
-// It then logs what came to the front.
-func openNotifications() {
-	before, _, _ := ssGetForegroundWindow.Call()
-	in := [4]keyInput{mxKeyInput(vkLwin, false), mxKeyInput(vkN, false), mxKeyInput(vkN, true), mxKeyInput(vkLwin, true)}
-	if n, _, err := pSendInput.Call(4, uintptr(unsafe.Pointer(&in[0])), unsafe.Sizeof(in[0])); n != 4 {
-		logf("clock corner click: could not press Win+N: %v", err)
-		return
-	}
-	go func() {
-		sent := time.Now()
-		for time.Since(sent) < time.Second {
-			if now, _, _ := ssGetForegroundWindow.Call(); now != 0 && now != before {
-				logf("clock corner click: %s came to the front after %d ms, from %s", processName(now), time.Since(sent).Milliseconds(), processName(before))
-				return
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		logf("clock corner click: nothing opened, %s is still in front", processName(before))
-	}()
-}
-
 // trayButtons finds the buttons at the end of the taskbar. They have no
 // windows of their own, so it asks through UI Automation, as screen readers
-// do. Without it there is no highlight, and the clicks still work.
+// do. Without it, clockGap says where the last one ends.
 type trayButtons struct {
 	client, condition unsafe.Pointer
 }
@@ -280,7 +261,7 @@ func (b *trayButtons) open() {
 	ssCoCreateInstance.Call(uintptr(unsafe.Pointer(&clsidUIAutomation)), 0, clsctxInprocServer,
 		uintptr(unsafe.Pointer(&iidUIAutomation)), uintptr(unsafe.Pointer(&b.client)))
 	if b.client == nil {
-		logf("no highlight for the clock, UI Automation is not available")
+		logf("UI Automation is not available, assuming where the clock ends")
 		return
 	}
 	id, _, _ := pSysAllocString.Call(uintptr(unsafe.Pointer(&utf16("SystemTrayIcon")[0])))

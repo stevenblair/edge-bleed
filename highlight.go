@@ -2,10 +2,10 @@
 
 package main
 
-// The highlight that the corner options show on a taskbar button. Nothing
-// outside Explorer can make the button show its own, so this is a small
-// see-through window on top of it, which lets clicks through. Each one belongs
-// to the thread that made it.
+// The highlight that Extend Start to the corner shows on the Start button.
+// Nothing outside Explorer can make the button show its own, so this is a
+// small see-through window on top of it, which lets clicks through. It belongs
+// to the thread that made it. The timer both corner options use is here too.
 
 import "unsafe"
 
@@ -38,13 +38,13 @@ type highlight struct {
 	pressed bool
 }
 
-func (l *highlight) create(what string) {
+func (l *highlight) create() {
 	inst, _, _ := pGetModuleHandleW.Call(0)
 	wc := wndClassEx{CbSize: uint32(unsafe.Sizeof(wndClassEx{})), WndProc: pDefWindowProcW.Addr(), Instance: inst, ClassName: &highlightClass[0]}
 	pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc))) // fails after the first time, as it is there already
 	l.wnd, _, _ = pCreateWindowExW.Call(highlightExStyle, uintptr(unsafe.Pointer(&highlightClass[0])), 0, wsPopup, 0, 0, 1, 1, 0, 0, inst, 0)
 	if l.wnd == 0 {
-		logf("no highlight for the %s, could not make its window", what)
+		logf("no highlight for the Start button, could not make its window")
 	}
 }
 
@@ -56,14 +56,13 @@ func (l *highlight) destroy() {
 }
 
 // show draws the highlight over a button, if it is not there already, and puts
-// it in front: the taskbar comes forward when it is clicked. A square one is
-// as wide as it is high, like the one on the Start button.
-func (l *highlight) show(area rect, pressed, square bool) {
+// it in front: the taskbar comes forward when it is clicked.
+func (l *highlight) show(area rect, pressed bool) {
 	if l.wnd == 0 || l.shown && l.area == area && l.pressed == pressed {
 		return
 	}
 	l.area, l.pressed = area, pressed
-	l.paint(square)
+	l.paint()
 	pShowWindow.Call(l.wnd, 4) // SW_SHOWNOACTIVATE
 	pSetWindowPos.Call(l.wnd, ^uintptr(0), 0, 0, 0, 0, swpNoMoveNoSize|swpNoActivateFlg)
 	l.shown = true
@@ -76,7 +75,7 @@ func (l *highlight) hide() {
 	}
 }
 
-func (l *highlight) paint(square bool) {
+func (l *highlight) paint() {
 	w, h := l.area.Right-l.area.Left, l.area.Bottom-l.area.Top
 	alpha := uint32(highlightHover)
 	if l.pressed {
@@ -88,11 +87,7 @@ func (l *highlight) paint(square bool) {
 	}
 	dpi := dpiOf(l.wnd)
 	margin := scale(highlightMargin, dpi)
-	width := w
-	if square {
-		width = min(w, h-2*margin)
-	}
-	pix := highlightPixels(int(w), int(h), int(width), int(margin), int(scale(highlightRadius, dpi)), alpha, white)
+	pix := highlightPixels(int(w), int(h), int(margin), int(scale(highlightRadius, dpi)), alpha, white)
 
 	dc, _, _ := pCreateCompatibleDC.Call(0)
 	defer pDeleteDC.Call(dc)
@@ -114,21 +109,21 @@ func (l *highlight) paint(square bool) {
 		uintptr(unsafe.Pointer(&from)), 0, uintptr(unsafe.Pointer(&blend)), ulwAlpha)
 }
 
-// highlightPixels draws a box with rounded corners, width wide, in the middle
-// of a button, in premultiplied BGRA. white is 255 for a light highlight, 0
-// for a dark one.
-func highlightPixels(w, h, width, margin, radius int, alpha, white uint32) []uint32 {
+// highlightPixels draws a square with rounded corners in the middle of a
+// button, in premultiplied BGRA. white is 255 for a light highlight, 0 for a
+// dark one.
+func highlightPixels(w, h, margin, radius int, alpha, white uint32) []uint32 {
 	pix := make([]uint32, w*h)
-	height := h - 2*margin
-	left := (w - width) / 2
+	side := h - 2*margin
+	left := (w - side) / 2
 	const sub = 4 // samples each way per pixel, for smooth corners
-	for y := margin; y < margin+height; y++ {
-		for x := max(left, 0); x < min(left+width, w); x++ {
+	for y := margin; y < margin+side; y++ {
+		for x := max(left, 0); x < min(left+side, w); x++ {
 			n := uint32(0)
 			for i := 0; i < sub*sub; i++ {
 				// In units of 1/(2*sub) pixel from the nearest edges.
 				px, py := (x-left)*2*sub+2*(i%sub)+1, (y-margin)*2*sub+2*(i/sub)+1
-				px, py = min(px, width*2*sub-px), min(py, height*2*sub-py)
+				px, py = min(px, side*2*sub-px), min(py, side*2*sub-py)
 				r := radius * 2 * sub
 				if px >= r || py >= r || (r-px)*(r-px)+(r-py)*(r-py) <= r*r {
 					n++

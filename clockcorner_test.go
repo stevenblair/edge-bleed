@@ -9,81 +9,67 @@ import (
 	"unsafe"
 )
 
-func TestClockAreaOf(t *testing.T) {
-	a := clockAreaOf(rect{0, 1392, 5120, 1440}, 96)
+func TestClockHold(t *testing.T) {
+	tray := rect{0, 1392, 5120, 1440}
+	alone := clockArea{tray: tray, nearX: 4820, stopX: 5110, holds: true}
+	above := alone
+	above.below = true
+	covered := alone
+	covered.holds = false
 	for _, c := range []struct {
-		x, y         int32
-		corner, near bool
+		name   string
+		area   clockArea
+		x, y   int32
+		nx, ny int32
+		ok     bool
 	}{
-		{5119, 1439, true, true}, {5112, 1392, true, true}, {5108, 1400, true, true},
-		{5107, 1439, false, true}, // on the clock
-		{5119, 1391, false, false},
-		{5200, 1500, false, true}, // pushed past the corner
-		{4819, 1439, false, false},
+		{"corner", alone, 5119, 1439, 5110, 1439, true},
+		{"pushed past the corner", alone, 5300, 1600, 5110, 1439, true},
+		{"just past the clock", alone, 5111, 1400, 5110, 1400, true},
+		{"top row of the taskbar", alone, 5119, 1392, 5110, 1392, true},
+		{"on the clock", alone, 5110, 1439, 0, 0, false},
+		{"bottom edge, left of the stop", alone, 5000, 1500, 0, 0, false},
+		{"right edge above the taskbar", alone, 5119, 1391, 0, 0, false},
+		{"taskbar covered", covered, 5119, 1439, 0, 0, false},
+		{"over a monitor below", above, 5119, 1439, 5110, 1439, true},
+		{"on to a monitor below", above, 5119, 1440, 0, 0, false},
 	} {
-		if got := a.corner.contains(c.x, c.y); got != c.corner {
-			t.Errorf("%d,%d in the corner: %v, want %v", c.x, c.y, got, c.corner)
+		if nx, ny, ok := c.area.hold(c.x, c.y); nx != c.nx || ny != c.ny || ok != c.ok {
+			t.Errorf("%s: %d,%d %v; want %d,%d %v", c.name, nx, ny, ok, c.nx, c.ny, c.ok)
 		}
-		if got := a.near.contains(c.x, c.y); got != c.near {
-			t.Errorf("%d,%d near: %v, want %v", c.x, c.y, got, c.near)
-		}
-	}
-	if a := clockAreaOf(rect{0, 2064, 3840, 2160}, 192); a.corner.Left != 3840-24 {
-		t.Errorf("at 200%% the corner starts at %d, want %d", a.corner.Left, 3840-24)
 	}
 }
 
-// TestClockCornerMouse drives the hook's part with the corner placed around
-// the pointer, which it does not move.
-func TestClockCornerMouse(t *testing.T) {
-	var p struct{ X, Y int32 }
-	if r, _, _ := pGetCursorPos.Call(uintptr(unsafe.Pointer(&p))); r == 0 {
-		t.Skip("no pointer here")
-	}
-	here := rect{p.X - 50, p.Y - 50, p.X + 50, p.Y + 50}
-	away := rect{p.X + 100, p.Y + 100, p.X + 110, p.Y + 110}
-	near := rect{p.X - 200, p.Y - 200, p.X + 200, p.Y + 200}
+// TestClockCornerMoveLeaves checks the moves the hook must let through. None
+// of these move the pointer.
+func TestClockCornerMoveLeaves(t *testing.T) {
 	defer clockAreas.Store(nil)
 	defer hookPaused.Store(false)
-	click := func() (down, up bool) {
-		down = clockCornerMouse(wmLButtonDown, p.X, p.Y)
-		up = clockCornerMouse(wmLButtonUp, p.X, p.Y)
-		return
-	}
+	defer clockWatch.Store(false)
+	clockWatch.Store(true) // so that nothing is posted
+	a := &clockArea{tray: rect{0, 1392, 5120, 1440}, nearX: 4820, stopX: 5110, holds: true}
 	for _, c := range []struct {
 		name   string
 		area   *clockArea
 		paused bool
-		want   bool
+		x, y   int32
 	}{
-		{"in the corner", &clockArea{here, near, true}, false, true},
-		{"option off", nil, false, false},
-		{"taskbar covered", &clockArea{here, near, false}, false, false},
-		{"beside the corner", &clockArea{away, near, true}, false, false},
-		{"paused", &clockArea{here, near, true}, true, false},
+		{"option off", nil, false, 5119, 1439},
+		{"paused", a, true, 5119, 1439},
+		{"elsewhere", a, false, 2000, 700},
+		{"on the clock", a, false, 5100, 1439},
 	} {
 		clockAreas.Store(c.area)
 		hookPaused.Store(c.paused)
-		if down, up := click(); down != c.want || up != c.want {
-			t.Errorf("%s: kept press %v and release %v, want %v", c.name, down, up, c.want)
+		if clockCornerMove(c.x, c.y) {
+			t.Errorf("%s: the move was dropped", c.name)
 		}
-	}
-	// A kept press must have its release kept, whatever happens in between,
-	// or the taskbar sees half a click.
-	hookPaused.Store(false)
-	clockAreas.Store(&clockArea{here, near, true})
-	clockCornerMouse(wmLButtonDown, p.X, p.Y)
-	clockAreas.Store(nil)
-	if !clockCornerMouse(wmLButtonUp, 0, 0) {
-		t.Error("the release of a kept press got through")
-	}
-	if clockCornerMouse(wmLButtonUp, 0, 0) {
-		t.Error("a second release was kept")
 	}
 }
 
 // TestClockCornerThread starts and stops the real thread against the real
-// taskbar, twice, without clicking or moving the pointer.
+// taskbar, twice. It does not click, and moves the pointer only if that is
+// already in the corner.
 func TestClockCornerThread(t *testing.T) {
 	if os.Getenv("EB_LIVE") == "" {
 		t.Skip("set EB_LIVE=1 to run")
@@ -105,10 +91,10 @@ func TestClockCornerThread(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		startClockCorner()
 		a := clockAreas.Load()
-		if a == nil || a.corner.Right != tr.Right || a.corner.Bottom != tr.Bottom {
-			t.Errorf("corner %+v does not end where the taskbar does", a)
+		if a == nil || a.tray != tr || a.stopX < r.Left || a.stopX >= r.Right {
+			t.Errorf("area %+v does not stop the pointer on the button %+v", a, r)
 		} else {
-			t.Logf("corner %+v, taskbar showing %v", a.corner, a.showing)
+			t.Logf("pointer stops at %d, holds %v, monitor below %v", a.stopX, a.holds, a.below)
 		}
 		time.Sleep(300 * time.Millisecond)
 		stopped := make(chan struct{})

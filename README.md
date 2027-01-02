@@ -32,7 +32,7 @@ edge-bleed runs in the background with a tray icon, a window outline with a blue
 - **Pause** lets the pointer reach the top edge again and leaves maximize buttons alone. **Resume** starts both again.
 - **Maximize to zone** (off when edge-bleed starts) makes the maximize button of a zoned window maximize it within its zone. See [Maximize to zone](#maximize-to-zone).
 - **Extend Start to the corner** (off until you turn it on, then remembered) makes the empty strip left of a centred Start button open Start. See [Extend Start to the corner](#extend-start-to-the-corner).
-- **Extend the clock to the corner** (off until you turn it on, then remembered) makes the bottom right corner open the calendar and notifications. See [Extend the clock to the corner](#extend-the-clock-to-the-corner).
+- **Extend the clock to the corner** (off until you turn it on, then remembered) stops the pointer on the clock in the bottom right corner, so a click there opens the calendar and notifications. See [Extend the clock to the corner](#extend-the-clock-to-the-corner).
 - **Fix screensaver** (off until you turn it on, then remembered) works around Windows 11 sometimes not starting the screensaver. See [Fix screensaver](#fix-screensaver).
 - **Fix MX Keys after sleep** (off until you turn it on, then remembered) keeps F-key bindings from Logi Options+ working in the first seconds after a Logitech MX Keys wakes. See [Fix MX Keys after sleep](#fix-mx-keys-after-sleep).
 - **Fix MX Master after sleep** (off until you turn it on, then remembered) does the same for the gesture button of an MX Master 3 bound to play/pause. See [Fix MX Master after sleep](#fix-mx-master-after-sleep).
@@ -94,12 +94,11 @@ With the taskbar icons centred, the bottom left corner of the screen does nothin
 
 Off until you turn it on from the tray menu. The choice is remembered in `HKCU\Software\edge-bleed`.
 
-The clock, which opens the calendar and notifications, stops 8 pixels short of the right end of the taskbar. The rest is the Show desktop button, or nothing if you have turned that off. With this on, a left click in the last 12 pixels opens the calendar and notifications, or closes them if they are open.
+The clock, which opens the calendar and notifications, stops 8 pixels short of the right end of the taskbar. The rest is the Show desktop button, or nothing if you have turned that off, so a click thrown into the corner misses. With this on, the pointer stops on the clock when you push it into the corner, as it does on tabs at the top of the screen. The clock lights up and takes the click itself. If the notification bell is showing, it stops on that, which opens the same thing.
 
-- It takes the place of the Show desktop button at the far corner. Win+D still shows the desktop.
-- edge-bleed keeps the click from the taskbar and presses Win+N just after it. Windows does not let it press keys while a program running as administrator is in front, so the corner does nothing then.
-- The button next to the corner, the clock or the notification bell, lights up while the pointer is there, in the same way as Start does.
-- It covers the taskbar on the main monitor only, and clicks with a mouse or touchpad, not touch.
+- The mouse cannot reach the Show desktop button. Win+D still shows the desktop.
+- You can still drag a window into the corner to snap it, as the pointer does not stop while a button is down.
+- It covers the taskbar on the main monitor only, and not if another monitor is to the right of it, so the pointer can still cross.
 
 ## Fix screensaver
 
@@ -149,9 +148,9 @@ The Plex app for Windows acts on play/pause and the other media keys even when y
 
 ## Privacy and what it changes
 
-- **Input.** The mouse hook sees every mouse event, as any low-level mouse hook does. It acts only on moves into the top few pixels over zoned windows, and, with Maximize to zone on, on left clicks on a zoned window's maximize button, and, with Extend Start to the corner on, on moves and left clicks in the empty part of the taskbar left of Start, and, with Extend the clock to the corner on, on moves and left clicks near the bottom right corner. Nothing leaves the computer: edge-bleed makes no network connections.
+- **Input.** The mouse hook sees every mouse event, as any low-level mouse hook does. It acts only on moves into the top few pixels over zoned windows, and, with Maximize to zone on, on left clicks on a zoned window's maximize button, and, with Extend Start to the corner on, on moves and left clicks in the empty part of the taskbar left of Start, and, with Extend the clock to the corner on, on moves past the clock into the bottom right corner. Nothing leaves the computer: edge-bleed makes no network connections.
 - **Keyboard.** Never seen, unless **Fix MX Keys after sleep** or **Fix MX Master after sleep** is on. Then edge-bleed reads the Unifying receiver's control messages, which report only the keys Options+ has taken over, and for a few seconds after each wake a keyboard hook looks for F-keys and play/pause sent by other software. The log gets a count of presses, not which keys.
-- **Log.** `%TEMP%\edge-bleed.log`, rewritten each time edge-bleed starts. It records process names, window handles, and measurements, and what opened after each corner click. With `-v` it also records where maximize-button clicks landed, and with `-diag` where resize cursors showed.
+- **Log.** `%TEMP%\edge-bleed.log`, rewritten each time edge-bleed starts. It records process names, window handles, and measurements, and whether Start opened after each click in its corner. With `-v` it also records where maximize-button clicks landed, and with `-diag` where resize cursors showed.
 - **Settings.** **Start at sign-in** adds or removes `edge-bleed` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. **Extend Start to the corner**, **Extend the clock to the corner**, **Fix screensaver**, the two MX fixes, and **Dark title bar for Plex** save their choices under `HKCU\Software\edge-bleed`. When Fix screensaver acts, it rewrites the screensaver timeout to its current value. **Block media keys in Plex** adds or deletes one file in Plex's settings folder.
 - **Other windows.** edge-bleed asks windows what is under points (`WM_NCHITTEST`) and reads their positions and the FancyZones property. Only two options change other windows: Maximize to zone, their maximized style and size, and Dark title bar for Plex, the colour of Plex's title bar.
 
@@ -194,7 +193,7 @@ $env:EB_LIVE = "1"; go test ./...
 - `zonemax.go`: Maximize to zone.
 - `startcorner.go`: Extend Start to the corner.
 - `clockcorner.go`: Extend the clock to the corner.
-- `highlight.go`: the highlight both of those show on a taskbar button.
+- `highlight.go`: the highlight on the Start button, and the timer both of those use.
 - `screensaver.go`: Fix screensaver.
 - `mxkeys.go`: Fix MX Keys after sleep and Fix MX Master after sleep.
 - `darktitle.go`: Dark title bar for Plex.

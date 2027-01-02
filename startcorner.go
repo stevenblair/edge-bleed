@@ -177,7 +177,7 @@ func runStartCorner(ready, done chan struct{}) {
 	id, _, _ := pGetCurrentThreadId.Call()
 	startThread.Store(id)
 	var s startCorner
-	s.light.create("Start button")
+	s.light.create()
 	s.look()
 	// Make the message queue before the hook or a stop posts to it.
 	var m msg
@@ -237,7 +237,7 @@ func (s *startCorner) look() bool {
 	}
 	startWatch.Store(s.pace.looked(in))
 	if in {
-		s.light.show(button, s.click.pressed, true)
+		s.light.show(button, s.click.pressed)
 	} else {
 		s.light.hide()
 	}
