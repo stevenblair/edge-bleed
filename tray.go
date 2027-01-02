@@ -64,6 +64,7 @@ const (
 	ninKeySelect  = 0x0401     // Enter or Space on the icon
 	wmTray        = 0x8000 + 1 // WM_APP + 1
 	mfString      = 0x0000
+	mfGrayed      = 0x0001
 	mfChecked     = 0x0008
 	mfSeparator   = 0x0800
 	tpmRightAlign = 0x0008
@@ -84,6 +85,7 @@ const (
 	cmdMxKeys      = 6
 	cmdDarkTitle   = 7
 	cmdMxMaster    = 8
+	cmdPlexKeys    = 9
 
 	runKey   = `Software\Microsoft\Windows\CurrentVersion\Run`
 	runValue = "edge-bleed"
@@ -287,6 +289,14 @@ func showMenu(x, y int32) {
 	appendMenu(m, check(mxKeyboard.on.Load()), cmdMxKeys, "Fix MX &Keys after sleep")
 	appendMenu(m, check(mxMouse.on.Load()), cmdMxMaster, "Fix MX Mas&ter after sleep")
 	appendMenu(m, check(darkTitleOn), cmdDarkTitle, "&Dark title bar for Plex")
+	plexKeysFlags := uintptr(mfString)
+	switch plexMediaKeys.state() {
+	case plexKeysBlocked:
+		plexKeysFlags |= mfChecked
+	case plexKeysUnavailable:
+		plexKeysFlags |= mfGrayed
+	}
+	appendMenu(m, plexKeysFlags, cmdPlexKeys, "&Block media keys in Plex")
 	appendMenu(m, check(startupEnabled()), cmdStartup, "Start at sign-&in")
 	appendMenu(m, mfSeparator, 0, "")
 	appendMenu(m, mfString, cmdExit, "E&xit")
@@ -314,6 +324,8 @@ func showMenu(x, y int32) {
 		mxMouse.setFix(!mxMouse.on.Load())
 	case cmdDarkTitle:
 		setDarkTitle(!darkTitleOn)
+	case cmdPlexKeys:
+		plexMediaKeys.toggle()
 	case cmdExit:
 		pPostQuitMessage.Call(0)
 	}
